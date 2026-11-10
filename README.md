@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.3 — saves)
+## Status (v0.4 — equipment and town)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -46,12 +46,22 @@ restores such a file (replacing those slots after a confirmation) or adds a
 single save to the first empty slot. Imports are validated before anything
 is written. Saves hold only play state, never original game data.
 
-Keys: arrows / keypad move, `F` fight, `T` wait, `U` up, `D` down, `Z` zoom,
-`S` save, `Q` save and quit.
+v0.4 adds `W` / `A` menus for owned weapons and armour (class
+restrictions applied, unusable items dimmed) and the floor-0 town, entered
+with `U` on a coloured map square: store (weapons, armour), temple (healing,
+cures, raise contract), bank (stone conversion, deposit, withdraw) and inn
+(levels earned are applied, spell points restored). Store and temple price
+lists are read from WORLD.EXE and shown as they appear there. New
+characters start with a raise contract; dying with one brings you back at
+its location with one less constitution, dying without one ends the
+character and clears its slot. The wilderness exit is a placeholder.
 
-Not yet: monster specials (breath, poison, disease, drain) and spells, loot,
-items, weapons/armour menus, town services (levels are gained at the inn),
-quest dragons, wilderness (WORLDMAP.BIN).
+Keys: arrows / keypad move, `F` fight, `T` wait, `U` up / enter, `D` down,
+`W` weapons, `A` armour, `Z` zoom, `S` save, `Q` save and quit.
+
+Not yet: monster specials (breath, poison, disease, drain) and spells, loot
+(jewels, stones, items), spells, item use, weight effects, quest dragons,
+wilderness (WORLDMAP.BIN).
 
 Values come from the original EXE, so a few differ from the native port,
 which rebalances some entries (e.g. Demon damage, quest-dragon saves).
@@ -73,6 +83,8 @@ src/engine/monsters.js   bestiary, placement, movement
 src/engine/combat.js     melee formulas
 src/engine/rng.js        Borland rand() stream
 src/engine/save.js       save slots, export/import, validation
+src/engine/equipment.js  class restrictions, save upgrades
+src/engine/town.js       store, temple, bank, inn rules
 src/engine/render.js four-way views, sprites, map
 src/engine/video.js  1024x768 indexed framebuffer, text
 src/main.js          browser bootstrap and input

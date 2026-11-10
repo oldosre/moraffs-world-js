@@ -155,3 +155,54 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   });
   console.log(`${n} save tests passed`);
 }
+
+// ---- town & equipment ----
+{
+  const { readTownLists } = await import('../src/data/exe.js');
+  const Town = await import('../src/engine/town.js');
+  const { weaponAllowed, armorAllowed, upgradeCharacter } = await import('../src/engine/equipment.js');
+  let n = 0; const t3 = (name, fn) => { fn(); n++; console.log('ok -', name); };
+  const lists = readTownLists(exe);
+  t3('price lists parse from WORLD.EXE', () => {
+    assert.equal(lists.storeWeapons.length, 6); assert.equal(lists.storeArmor.length, 6); assert.equal(lists.temple.length, 5);
+    for (const l of [...lists.storeWeapons, ...lists.storeArmor, ...lists.temple]) assert.ok(l.price > 0);
+  });
+  const races = readRaces(exe), rr = new Rng(5);
+  const mkP = (cls) => makeCharacter(rr, { name: 'T', raceIndex: 0, race: races[0], classIndex: cls, profile: rollProfile(rr, races[0]) });
+  t3('buying spends jewels and adds to inventory', () => {
+    const p = mkP(0); p.jewels = 1000;
+    assert.ok(Town.buyWeapon(p, lists, 5)); assert.equal(p.weapons[6], 1); assert.equal(p.jewels, 1000 - lists.storeWeapons[5].price);
+    assert.ok(Town.buyArmor(p, lists, 1)); assert.equal(p.armors[1], 1);
+    p.jewels = 0; assert.ok(!Town.buyArmor(p, lists, 5)); assert.equal(p.armors[5], 0);
+  });
+  t3('class restrictions', () => {
+    assert.ok(weaponAllowed(0, 7)); assert.ok(!weaponAllowed(1, 1)); assert.ok(weaponAllowed(3, 4)); assert.ok(!weaponAllowed(3, 5));
+    assert.ok(!weaponAllowed(4, 7)); assert.ok(weaponAllowed(4, 6)); assert.ok(!armorAllowed(3, 1)); assert.ok(armorAllowed(2, 1)); assert.ok(!armorAllowed(2, 2));
+    for (let c = 0; c < 7; c++) { assert.ok(weaponAllowed(c, 0)); assert.ok(armorAllowed(c, 0)); }
+  });
+  t3('inn applies every earned level and restores spell points', () => {
+    const p = mkP(3); p.jewels = 100; p.xp = 3 ** 5; p.sp = 0;
+    const hp0 = p.hpMax, wound = p.hpMax - 5; p.hp = 5;
+    assert.equal(Town.innRest(new Rng(2), p), 3);
+    assert.equal(p.level, 3); assert.equal(p.sp, p.spMax); assert.equal(p.jewels, 90);
+    assert.ok(p.hpMax > hp0); assert.equal(p.hpMax - p.hp, wound); // wounds preserved
+    p.jewels = 0; assert.equal(Town.innRest(new Rng(2), p), -1);
+  });
+  t3('temple heals, sets a raise contract, and refuses when broke', () => {
+    const p = mkP(0); p.jewels = 10000; p.hp = 1;
+    assert.ok(Town.templeService(new Rng(1), p, lists, 2, { floor: 0, x: 3, y: 4 }, 0)); assert.equal(p.hp, p.hpMax);
+    p.raise = null; Town.templeService(new Rng(1), p, lists, 5, { floor: 0, x: 3, y: 4 }, 25); assert.deepEqual(p.raise, { floor: 0, x: 3, y: 4 });
+    p.jewels = 0; assert.equal(Town.templeService(new Rng(1), p, lists, 2, {}, 0), null);
+  });
+  t3('bank converts stones at the original rates', () => {
+    const p = mkP(0); p.jewels = 0;
+    p.stones = { copper: 400, silver: 24, ivory: 8, gold: 4, platinum: 1, jewel: 3 };
+    assert.equal(Town.convertStones(p), 2 + 2 + 2 + 2 + 5 + 3); assert.equal(p.stones.gold, 0);
+  });
+  t3('v0.3 characters upgrade without loss', () => {
+    const old = { name: 'OLD', weapons: [1], armors: [1], jewels: 5, level: 2 };
+    const p = upgradeCharacter(old);
+    assert.equal(p.weapons.length, 12); assert.equal(p.armors.length, 7); assert.equal(p.bank, 0); assert.ok(p.raise); assert.equal(p.jewels, 5);
+  });
+  console.log(`${n} town tests passed`);
+}

@@ -207,7 +207,7 @@ export class Game {
 
   up() {
     const D = this.dungeon, shop = D.shopType(this.x, this.y, this.floor);
-    if (shop) { this.say(['', 'STORE', 'TEMPLE', 'BANK', 'INN', 'WILDERNESS EXIT'][shop] + ':', 'NOT YET AVAILABLE IN THIS BUILD.'); return; }
+    if (shop) return shop;
     const l = D.ladderDelta(this.x, this.y, this.floor);
     if (l < 0) { this.changeFloor(this.floor + l); this.say(`CLIMBED TO FLOOR ${this.floor}.`); }
     else this.say('NO LADDER UP HERE.');
@@ -217,6 +217,21 @@ export class Game {
     const l = this.dungeon.ladderDelta(this.x, this.y, this.floor);
     if (l > 0) { this.changeFloor(this.floor + l); this.say(`DESCENDED TO FLOOR ${this.floor}.`); }
     else this.say('NO LADDER DOWN HERE.');
+  }
+
+  /** Death: honour a raise contract if one is held. Returns true if raised. */
+  raiseDead() {
+    const p = this.player, r = p.raise;
+    if (!r) return false;
+    p.raise = null;
+    if (p.con > 1) p.con--;
+    p.hp = p.hpMax; p.sp = p.spMax; p.poisoned = 0; p.diseased = 0;
+    this.dead = false;
+    this.floor = -1; this.changeFloor(Math.max(0, Math.min(250, r.floor)));
+    this.x = Math.min(MAP_W - 1, r.x); this.y = Math.min(MAP_H - 1, r.y);
+    if (this.dungeon.rock(this.x, this.y, this.floor) || this.monsterAt(this.x, this.y)) this.relocate();
+    this.resetView();
+    return true;
   }
 
   prompt() {

@@ -3,6 +3,7 @@
 // cache, RNG); the world itself is regenerated from your DUNG.BIN.
 import { Game } from './game.js';
 import { MAP_W, MAP_H } from './dungeon.js';
+import { upgradeCharacter } from './equipment.js';
 
 export const SLOTS = 10;
 export const FORMAT = 'moraffs-world-js-save';
@@ -59,7 +60,7 @@ export function validate(s) {
 
 export function restore(s, files, ctx) {
   validate(s);
-  const game = new Game(files, s.dungeon, { ...ctx, player: { ...s.player }, start: { x: s.x, y: s.y } });
+  const game = new Game(files, s.dungeon, { ...ctx, player: upgradeCharacter(structuredClone(s.player)), start: { x: s.x, y: s.y } });
   game.rng.s = s.rng >>> 0;
   game.monsterCache = new Map((s.monsters ?? []).map((f) => [f.floor,
     f.list.map(([x, y, type, level, hp, maxHp]) => ({ x, y, type, level, hp, maxHp }))]));

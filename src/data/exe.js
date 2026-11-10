@@ -86,3 +86,28 @@ export function readMonsters(exe, count = 112) {
 
 /** DS:11ED: which of the 50 virtual WORLD.PIC slots the game loads. */
 export function readPicSlotFlags(exe) { return [...exe.bytes(0x11ed, 50)]; }
+
+/**
+ * Town price lists stored as menu lines in DGROUP ("n) NAME....price JP").
+ * Read and shown verbatim from the player's executable; prices are parsed
+ * from the same text.
+ */
+function readPriceList(exe, off, count) {
+  const out = [];
+  let o = off;
+  for (let i = 0; i < count; i++) {
+    const s = exe.cstr(o);
+    const m = /(\d+)\s*JP\s*$/.exec(s);
+    if (!m) throw new Error(`price list at DS:${off.toString(16)} not recognised`);
+    out.push({ text: s, price: Number(m[1]) });
+    o += s.length + 1;
+  }
+  return out;
+}
+export function readTownLists(exe) {
+  return {
+    storeWeapons: readPriceList(exe, 0x1e75, 6),   // weapon ids 1..6
+    storeArmor: readPriceList(exe, 0x1f24, 6),     // armour ids 0..5
+    temple: readPriceList(exe, 0x1fef, 5),         // cure, serious, heal all, poison, disease
+  };
+}

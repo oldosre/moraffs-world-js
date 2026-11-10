@@ -1,5 +1,5 @@
 // Browser bootstrap: load the player's original files, then run the screens.
-import { ExeImage, readWeapons, readArmor, readRaces, readMonsters, readPicSlotFlags } from './data/exe.js';
+import { ExeImage, readWeapons, readArmor, readRaces, readMonsters, readPicSlotFlags, readTownLists } from './data/exe.js';
 import { splitPicFile, picRuns, decodePic } from './data/pic.js';
 import { Font } from './data/font.js';
 import { buildPalette, C } from './data/palette.js';
@@ -11,6 +11,8 @@ import { Rng } from './engine/rng.js';
 import { Bestiary } from './engine/monsters.js';
 import { rollProfile, makeCharacter, STAT_KEYS } from './engine/character.js';
 import { SaveStore, serialize, restore, SLOTS } from './engine/save.js';
+import { weaponAllowed, armorAllowed } from './engine/equipment.js';
+import * as Town from './engine/town.js';
 
 const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC', 'WALL.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
@@ -29,7 +31,7 @@ export function loadAssets(f) {
   const exe = new ExeImage(f['WORLD.EXE']);
   return {
     exe,
-    tables: { weapons: readWeapons(exe), armor: readArmor(exe), races: readRaces(exe) },
+    tables: { weapons: readWeapons(exe), armor: readArmor(exe), races: readRaces(exe), town: readTownLists(exe) },
     bestiary: new Bestiary(readMonsters(exe), readPicSlotFlags(exe)),
     roll: parseRoll(f['ROLL.TXT']),
     pics: splitPicFile(f['WORLD.PIC']).map(picRuns),
@@ -85,9 +87,10 @@ export async function boot(canvas, status, filesOverride) {
     video.clear(0);
     renderer.views(game);
     renderer.minimap(game);
+    if (ui) { /* pane drawn last */ }
     const x = SX(0x48c), step = SY(35);
     const M = (xx, yy, s, c) => video.text(xx, yy, s, c, 1, 1, 12, 17);
-    [['ARROWS', 'MOVE'], ['F', 'FIGHT'], ['T', 'WAIT'], ['U', 'UP OR ENTER'], ['D', 'DOWN'], ['Z', 'ZOOM VIEWS'], ['S', 'SAVE'], ['Q', 'SAVE AND QUIT']]
+    [['ARROWS', 'MOVE'], ['F', 'FIGHT'], ['T', 'WAIT'], ['U', 'UP OR ENTER'], ['D', 'DOWN'], ['Z', 'ZOOM VIEWS'], ['W', 'WEAPONS'], ['A', 'ARMOR'], ['S', 'SAVE'], ['Q', 'SAVE AND QUIT']]
       .forEach(([k, t], i) => { M(x, i * step, k, 4); M(x + video.textWidth('ARROWS') + 12, i * step, t, 8); });
     let y = 4;
     for (const line of game.messages) { T(4, y, line, 4); y += SY(38); }
@@ -100,12 +103,13 @@ export async function boot(canvas, status, filesOverride) {
     T(rx, barY + ls * 2, `WIZ: ${p.wis}  LUCK: ${p.luck}`, C.STATUS_CYAN);
     const pr = game.prompt();
     if (pr) video.text(SX(0x2d8), SY(0x487) + 1, pr, C.PROMPT_ORANGE, 13, 12, 12, 17);
+    drawUi();
   }
 
   function draw() {
     if (screen === 'explore' || screen === 'dead') {
       drawExplore();
-      if (screen === 'dead') { video.fill(0, SY(500), W, SY(200), 0); D(300, 540, 'YOU HAVE DIED.', 6); D(300, 620, 'HIT ANY KEY TO BEGIN AGAIN.', 4); }
+      if (screen === 'dead') { video.fill(0, SY(500), W, SY(260), 0); D(300, 540, 'YOU HAVE DIED.', 6); D(300, 610, 'YOUR ADVENTURE IS OVER.', 7); D(300, 680, 'HIT ANY KEY.', 4); }
     } else {
       video.palette = buildPalette(0);
       video.clear(0);
@@ -161,6 +165,123 @@ export async function boot(canvas, status, filesOverride) {
     }
     video.toRGBA(img.data);
     ctx2d.putImageData(img, 0, 0);
+  }
+
+  // ---- modal panes drawn in the upper-left message area ----
+  let ui = null;
+  const PANE_W = SX(0x2d3), PANE_H = SY(0x1ae), ROW = 22;
+  const P = (x, y, str, c) => video.text(x, y, str, c, 1, 1, 12, 17);
+  function drawUi() {
+    if (!ui) return;
+    video.fill(0, 0, PANE_W, PANE_H, 0);
+    let y = 2;
+    const line = (str, c) => { P(4, y, str, c); y += ROW; };
+    for (const [str, c] of ui.head ?? []) line(str, c);
+    if (ui.money) line(`MONEY ON HAND: ${game.player.jewels} JP`, 8);
+    (ui.items ?? []).forEach((it, i) => line(it.raw ? it.text : `${i + 1}) ${it.text}`, it.color ?? (it.dim ? 13 : 7)));
+    if (ui.kind === 'amount') line(ui.digits || '0', 15);
+    line(ui.foot ?? (ui.kind === 'message' ? 'HIT ANY KEY' : ui.kind === 'amount' ? 'ENTER ACCEPTS, ESC CANCELS' : 'SELECT OPTION (ESC LEAVES)'), 15);
+  }
+  const message = (lines, then) => { ui = { kind: 'message', head: lines.map((l, i) => [l, i ? 7 : 4]), then }; };
+  const menu = (head, items, onPick, opts = {}) => { ui = { kind: 'menu', head, items, onPick, ...opts }; };
+  const amount = (title, max, onDone) => { ui = { kind: 'amount', head: [[title, 14], [`AVAILABLE: ${max} JP`, 7], ['TYPE AN AMOUNT:', 7]], max, digits: '', onDone }; };
+
+  function uiKey(k) {
+    const cur = ui;
+    if (cur.kind === 'message') { ui = null; cur.then?.(); return; }
+    if (cur.kind === 'amount') {
+      if (k === 'Escape') { ui = null; cur.onDone(0); }
+      else if (k === 'Backspace') cur.digits = cur.digits.slice(0, -1);
+      else if (k >= '0' && k <= '9' && cur.digits.length < 10) cur.digits += k;
+      else if (k === 'Enter') { ui = null; cur.onDone(Math.min(cur.max, Number(cur.digits || 0))); }
+      return;
+    }
+    if (k === 'Escape') { ui = null; cur.onLeave?.(); return; }
+    const n = Number(k);
+    if (k >= '1' && k <= '9' && n <= cur.items.length) cur.onPick(n - 1);
+  }
+
+  // ---- equipment menus (W / A) ----
+  function equipMenu(kind) {
+    const p = game.player, isW = kind === 'W';
+    const table = isW ? A.tables.weapons : A.tables.armor, owned = isW ? p.weapons : p.armors;
+    const ids = [];
+    for (let i = 0; i < (isW ? 8 : 7); i++) if (owned[i] > 0) ids.push(i);
+    const items = ids.map((i) => {
+      const t = table[i], cur = (isW ? p.weapon : p.armor) === i;
+      const stat = isW ? `DMG ${t.maxDamage} HIT ${t.hitBonus}` : `DEF ${t.defense}`;
+      const ok = isW ? weaponAllowed(p.cls, i) : armorAllowed(p.cls, i);
+      return { text: `${t.name} ${stat}${owned[i] > 1 ? ' X' + owned[i] : ''}${cur ? ' (IN USE)' : ''}`, dim: !ok };
+    });
+    menu([[isW ? 'YOUR WEAPONS:' : 'YOUR ARMOR:', 4]], items, (n) => {
+      const i = ids[n];
+      if (!(isW ? weaponAllowed(p.cls, i) : armorAllowed(p.cls, i))) {
+        message([`YOUR CLASS CANNOT USE THAT ${isW ? 'WEAPON' : 'ARMOR'}.`]); return;
+      }
+      if (isW) p.weapon = i; else p.armor = i;
+      ui = null; game.say(`NOW USING ${table[i].name}.`);
+    });
+  }
+
+  // ---- town locations ----
+  const TL = () => A.tables.town;
+  function shop() {
+    menu([['THE STORE', 3], ['WHAT WOULD YOU LIKE TO BUY?', 7]], [{ text: 'WEAPONS' }, { text: 'ARMOR' }, { text: 'LEAVE' }], (n) => {
+      if (n === 2) { ui = null; return; }
+      const list = n === 0 ? TL().storeWeapons : TL().storeArmor;
+      menu([[n === 0 ? 'WEAPONS FOR SALE:' : 'ARMOR FOR SALE:', 3]],
+        [...list.map((it) => ({ text: it.text, raw: true, dim: game.player.jewels < it.price })), { text: '7) BACK TO STORE', raw: true, color: 8 }], (i) => {
+          if (i === list.length) { shop(); return; }
+          const p = game.player;
+          const ok = n === 0 ? Town.buyWeapon(p, TL(), i) : Town.buyArmor(p, TL(), i);
+          const name = n === 0 ? A.tables.weapons[i + 1].name : A.tables.armor[i].name;
+          message(ok ? ['PURCHASE COMPLETE!', name, `HIT '${n === 0 ? 'W' : 'A'}' TO USE IT.`] : ['YOU CANNOT AFFORD THAT.'], shop);
+          saveNow();
+        }, { money: true, onLeave: shop });
+    }, { money: true });
+  }
+  function temple() {
+    const price = Town.raisePrice(rng, game.player);
+    const items = [...TL().temple.map((it) => ({ text: it.text, raw: true })),
+      { text: `6) RAISE CONTRACT ${price} JP`, raw: true }, { text: '7) LEAVE', raw: true, color: 8 }];
+    menu([['THE TEMPLE', 4], [game.player.raise ? 'YOU HOLD A RAISE CONTRACT.' : 'YOU HAVE NO RAISE CONTRACT.', 7]], items, (n) => {
+      if (n === 6) { ui = null; return; }
+      const r = Town.templeService(rng, game.player, TL(), n, game, price);
+      message(r ? ['SERVICE COMPLETE.', r] : ['YOU CANNOT AFFORD THAT.'], temple);
+      saveNow();
+    }, { money: true });
+  }
+  function bank() {
+    const p = game.player;
+    menu([['THE BANK', 5], [`ON DEPOSIT: ${p.bank} JP`, 7]],
+      [{ text: 'CONVERT STONES' }, { text: 'DEPOSIT' }, { text: 'WITHDRAW' }, { text: 'LEAVE' }], (n) => {
+        if (n === 3) { ui = null; return; }
+        if (n === 0) { const j = Town.convertStones(p); message(['STONES CONVERTED.', `YOU RECEIVE ${j} JP.`], bank); }
+        else if (n === 1) amount('DEPOSIT', p.jewels, (v) => { p.jewels -= v; p.bank += v; saveNow(); bank(); });
+        else amount('WITHDRAW', p.bank, (v) => { p.bank -= v; p.jewels += v; saveNow(); bank(); });
+      }, { money: true });
+  }
+  function inn() {
+    menu([['THE INN', 6], [`A ROOM COSTS ${Town.INN_PRICE} JP PER NIGHT.`, 7]], [{ text: 'STAY THE NIGHT' }, { text: 'LEAVE' }], (n) => {
+      if (n === 1) { ui = null; return; }
+      const p = game.player, g = Town.innRest(rng, p);
+      if (g < 0) message(['YOU CANNOT PAY, SO YOU ARE THROWN OUT.']);
+      else if (g > 0) message([`YOU GAINED ${g} LEVEL${g > 1 ? 'S' : ''}!`, `YOU ARE NOW LEVEL ${p.level}.`, `HEALTH ${p.hp} OF ${p.hpMax}, SPELLS ${p.sp}.`]);
+      else message(['YOU REST FOR THE NIGHT.', 'SPELL POINTS RESTORED.', `NEXT LEVEL AT ${Math.max(1, p.level + 1) ** 5} XP.`]);
+      saveNow();
+    }, { money: true });
+  }
+  function exitTop() { message(['THE WILDERNESS IS NOT', 'AVAILABLE IN THIS BUILD YET.']); }
+  const LOCATIONS = [null, shop, temple, bank, inn, exitTop];
+
+  function onDeath() {
+    if (game.raiseDead()) {
+      message(['YOU HAVE DIED!', 'YOUR RAISE CONTRACT SAVES YOU.', 'YOU LOSE ONE CONSTITUTION.']);
+      saveNow();
+    } else {
+      if (slot >= 0) store.erase(slot);
+      screen = 'dead';
+    }
   }
 
   function startGame() {
@@ -231,16 +352,18 @@ export async function boot(canvas, status, filesOverride) {
       case 'summary': startGame(); break;
       case 'dead': screen = 'slots'; game = null; slot = -1; break;
       case 'explore':
+        if (ui) { uiKey(k); break; }
         if (e.code in moves) game.step(moves[e.code]);
         else if (k === 'F') game.fight();
         else if (k === 'T') game.wait();
-        else if (k === 'U') game.up();
+        else if (k === 'U') { const shop = game.up(); if (shop) LOCATIONS[shop](); }
+        else if (k === 'W' || k === 'A') equipMenu(k);
         else if (k === 'D') game.down();
         else if (k === 'Z') game.viewMode = (game.viewMode + 1) % 3;
         else if (k === 'S') { if (saveNow()) game.say(`GAME SAVED TO SLOT ${slot}.`); }
         else if (k === 'Q') { if (saveNow()) { game = null; slot = -1; screen = 'slots'; notice = 'GAME SAVED.'; } }
         else return;
-        if (game?.dead) screen = 'dead';
+        if (game?.dead) onDeath();
         else if (game && (k === 'U' || k === 'D') && game.messages[0]?.match(/^(CLIMBED|DESCENDED)/)) saveNow();
         break;
     }

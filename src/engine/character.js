@@ -33,8 +33,12 @@ export function makeCharacter(rng, { name, raceIndex, race, classIndex, profile 
     level: 0, xp: 0,
     hpMax: con + luck, hp: con + luck,
     spMax: startingSpellPoints(classIndex, int, wis),
-    weapon: 0, armor: 0, weapons: [1], armors: [1],
-    jewels: rng.scaled(luck * 2) + luck * 2,
+    weapon: 0, armor: 0,
+    weapons: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], armors: [1, 0, 0, 0, 0, 0, 0],
+    jewels: rng.scaled(luck * 2) + luck * 2, bank: 0,
+    stones: { copper: 0, silver: 0, ivory: 0, gold: 0, platinum: 0, jewel: 0 },
+    poisoned: 0, diseased: 0, ageHours: 0,
+    raise: { floor: 0, x: 0x38, y: 0x3c },   // new characters start with a contract
     combatBonus: 0, kills: 0,
   };
   c.sp = c.spMax;
