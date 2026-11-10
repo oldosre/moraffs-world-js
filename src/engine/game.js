@@ -1,7 +1,7 @@
 // Exploration state and rules (movement, doors, ladders, pits).
 import { Dungeon, MAP_W, MAP_H, RULES } from './dungeon.js';
 import { generateFloor, advanceMonsters } from './monsters.js';
-import { playerAttack, monsterAttack } from './combat.js';
+import { playerAttack, monsterTurn } from './combat.js';
 import { rollTreasure } from './loot.js';
 import { tickEffects, clearBattleEffects, battleEffect, preparationEffect, permanentEffect, payForCast, available, CAT, SOURCE, PILL_EFFECT } from './spells.js';
 import { PILLS } from './loot.js';
@@ -55,19 +55,11 @@ export class Game {
 
   counter(a, lines) {
     const p = this.player, t = this.bestiary.types[a.m.type];
-    if (a.m.asleep > 0 || a.m.held > 0) {
-      lines.push(`THE ${t.name} CANNOT ATTACK.`);
-      if (a.m.asleep > 0) a.m.asleep--; if (a.m.held > 0) a.m.held--;
-      return;
-    }
-    const dmg = monsterAttack(this.rng, p, a.m, t, this.tables.armor);
     const dir = ['NORTH', 'SOUTH', 'WEST', 'EAST'][a.dir];
-    if (dmg <= 0) lines.push(`${dir} MISSES.`);
-    else {
-      p.hp = Math.max(0, p.hp - dmg);
-      lines.push(`${dir} HITS FOR ${dmg}.`);
-      if (p.hp === 0) { lines.push('YOU HAVE BEEN KILLED!'); this.dead = true; }
-    }
+    const r = monsterTurn(this.rng, p, a.m, t, this.tables.armor, this.floor, dir);
+    lines.push(...r.lines);
+    if (r.vanish) { const i = this.monsters.indexOf(a.m); if (i >= 0) this.monsters.splice(i, 1); }
+    if (p.hp <= 0) { lines.push('YOU HAVE BEEN KILLED!'); this.dead = true; }
   }
 
   fight() {

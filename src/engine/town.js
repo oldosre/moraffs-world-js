@@ -48,7 +48,7 @@ export function convertStones(p) {
   return n;
 }
 
-function growth(p) {
+export function growth(p) {
   const { con, luck, int, wis } = p;
   const T = Math.trunc;
   switch (p.cls) {
@@ -70,7 +70,8 @@ export function innRest(rng, p) {
   p.ageHours += 8;
   if (p.eff) clearTownEffects(p);
   let gained = 0;
-  while (p.level < 3000 && p.xp >= experienceForLevel(p.level + 1)) {
+  // 04C1:5AE2 gates on xp > f(level); 5B41 then climbs while f(level) <= xp.
+  if (p.xp > experienceForLevel(p.level)) while (p.level < 999 && p.xp >= experienceForLevel(p.level)) {
     const [base, range, sp] = growth(p);
     const add = base + rng.scaled(Math.max(1, range));
     p.hpMax += add; p.hp += add;

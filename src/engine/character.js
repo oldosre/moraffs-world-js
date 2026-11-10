@@ -52,4 +52,5 @@ export function makeCharacter(rng, { name, raceIndex, race, classIndex, profile 
   return upgradeMagic(c);
 }
 
-export const experienceForLevel = (n) => { n = Math.max(1, n); return n ** 5; };
+/** 04C1:59FD: experience beyond which a level-n character may advance. */
+export const experienceForLevel = (n) => 250 * Math.pow(1.36, n - 1) - 130;

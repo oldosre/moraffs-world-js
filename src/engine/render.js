@@ -58,16 +58,26 @@ export class Renderer {
   // 14A8:A5F7 (one edge) and 14A8:A932 (corner dots) at the 1024x768 scale.
   mapRect() { return { x0: 4, y0: Math.trunc(0x1ae * 767 / 1200), cell: 10, cols: 18, rows: 38 }; }
 
+  /** Whole floor at 7 pixels a cell over the full screen (the X command). */
+  expandedRect() { return { x0: 4, y0: 4, cell: 7, cols: 80, rows: 110, full: true }; }
+
   minimap(g, rect = this.mapRect()) {
     const v = this.v, { x0, y0, cell: c, cols, rows } = rect;
-    this.clipTop = y0 + 1;
-    // The window only scrolls when the player comes within a cell of its edge.
-    let o = g.mapOrigin;
-    const col = o ? g.x - o.x : -1, row = o ? g.y - o.y : -1;
-    if (!o || o.floor !== g.floor || col < 1 || col > cols - 2 || row < 1 || row > rows - 2)
-      o = g.mapOrigin = { x: g.x - (cols >> 1), y: g.y - (rows >> 1), floor: g.floor };
     const bar = (x1, y1, x2, y2, col) => { for (let y = y1; y < y2; y++) this.line(x1, y, x2, y, col); };
-    bar(0, y0 + 1, Math.trunc(0x119 * 1023 / 1600), y0 + c * rows + 2, C.MAP_BG);
+    let o;
+    if (rect.full) {
+      o = { x: 0, y: 0 };
+      this.clipTop = 0;
+      bar(0, 0, W - 1, H - 1, C.MAP_BG);
+    } else {
+      // The window only scrolls when the player comes within a cell of its edge.
+      o = g.mapOrigin;
+      const col = o ? g.x - o.x : -1, row = o ? g.y - o.y : -1;
+      if (!o || o.floor !== g.floor || col < 1 || col > cols - 2 || row < 1 || row > rows - 2)
+        o = g.mapOrigin = { x: g.x - (cols >> 1), y: g.y - (rows >> 1), floor: g.floor };
+      this.clipTop = y0 + 1;
+      bar(0, y0 + 1, Math.trunc(0x119 * 1023 / 1600), y0 + c * rows + 2, C.MAP_BG);
+    }
     const dun = g.dungeon, f = g.floor;
     for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
       const x = o.x + i, y = o.y + j;
@@ -105,17 +115,19 @@ export class Renderer {
     const W15 = C.MAP_WHITE, h = c >> 1, t = Math.trunc(c / 3);
     if (horiz) {
       if (e !== 3) this.line(bx + 1, by, bx + c - 1, by, W15);
-      if (e === 1) {
+      if (e !== 1) return;
+      if (c >= 8) {
         this.line(bx + h - 1, by - t, bx + h - 1, by + t, W15);
         this.line(bx + h + 1, by - t, bx + h + 1, by + t, W15);
-      }
+      } else this.line(bx + h, by - 1, bx + h, by + 1, W15);
     } else {
       if (e !== 3) this.line(bx, by + 1, bx, by + c - 1, W15);
-      if (e === 1) {
+      if (e !== 1) return;
+      if (c >= 8) {
         this.line(bx - t, by + h + 1, bx + t, by + h + 1, W15);
         this.line(bx - t, by + h - 1, bx + t, by + h - 1, W15);
-        this.line(bx - 1, by + h, bx + 1, by + h, W15);   // the original falls through into this
       }
+      this.line(bx - 1, by + h, bx + 1, by + h, W15);   // the large-cell path falls through into this
     }
   }
 

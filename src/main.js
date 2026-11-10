@@ -48,12 +48,12 @@ export function loadAssets(f) {
 
 // Legend rows: [green text, yellow hotkeys], 19 columns, second column at 9.
 const LEGEND_ROWS = [['WEAPONS', 0, 'MONEY', 0], ['ARMOR', 0, 'POCKETS', 0], ['ZOOM', 0, 'CAST SPELL', 0],
-  ['FIGHT', 0, 'USE ITEM', 4], ['WAIT', 3, 'UP', 0], ['DOWN', 0, 'TRAP KEY', 5], ['SAVE', 0, 'QUIT-SAVE', 0]];
+  ['FIGHT', 0, 'USE ITEM', 4], ['WAIT', 3, 'UP', 0], ['DOWN', 0, 'TRAP KEY', 5], ['SAVE', 0, 'QUIT-SAVE', 0], ['X-MAP', 0, '', -1]];
 const LEGEND = LEGEND_ROWS.map(([a, ka, b, kb]) => {
   const row = (a.padEnd(9) + b).padEnd(19).split('');
   const hot = ' '.repeat(19).split('');
-  hot[ka] = row[ka]; hot[9 + kb] = row[9 + kb];
-  row[ka] = ' '; row[9 + kb] = ' ';
+  hot[ka] = row[ka]; row[ka] = ' ';
+  if (kb >= 0) { hot[9 + kb] = row[9 + kb]; row[9 + kb] = ' '; }
   return [row.join(''), hot.join('')];
 });
 const LEGEND_Y = [0, 0x28, 0x4f, 0x76, 0x9d, 0xc4, 0xea, 0x114, 0x13b, 0x162, 0x188];
@@ -145,7 +145,12 @@ export async function boot(canvas, status, filesOverride) {
   }
 
   function draw() {
-    if (screen === 'explore' || screen === 'dead') {
+    if (screen === 'map') {
+      video.palette = buildPalette(game.floor);
+      video.clear(0);
+      renderer.minimap(game, renderer.expandedRect());
+      D(0, 0x47e, `FLOOR ${game.floor} - THE WHOLE LEVEL. HIT ANY KEY.`, 15);
+    } else if (screen === 'explore' || screen === 'dead') {
       drawExplore();
       if (screen === 'dead') { video.fill(0, SY(500), W, SY(260), 0); D(300, 540, 'YOU HAVE DIED.', 6); D(300, 610, 'YOUR ADVENTURE IS OVER.', 7); D(300, 680, 'HIT ANY KEY.', 4); }
     } else {
@@ -541,6 +546,7 @@ export async function boot(canvas, status, filesOverride) {
         }
         break;
       case 'summary': startGame(); break;
+      case 'map': screen = 'explore'; break;
       case 'dead': screen = 'slots'; game = null; slot = -1; break;
       case 'explore':
         if (ui) { uiKey(k); break; }
@@ -560,6 +566,7 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === 'W' || k === 'A') equipMenu(k);
         else if (k === 'D') game.down();
         else if (k === 'Z') game.viewMode = (game.viewMode + 1) % 3;
+        else if (k === 'X') screen = 'map';
         else if (k === 'S') { if (saveNow()) game.say(`GAME SAVED TO SLOT ${slot}.`); }
         else if (k === 'Q') { if (saveNow()) { game = null; slot = -1; screen = 'slots'; notice = 'GAME SAVED.'; } }
         else return;

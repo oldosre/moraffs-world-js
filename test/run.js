@@ -6,8 +6,8 @@ import { ExeImage, readWeapons, readRaces, readArmor, readMonsters, readPicSlotF
 import { parseRoll } from '../src/data/roll.js';
 import { Rng } from '../src/engine/rng.js';
 import { Bestiary, generateFloor } from '../src/engine/monsters.js';
-import { rollProfile, makeCharacter } from '../src/engine/character.js';
-import { playerAttack, monsterAttack } from '../src/engine/combat.js';
+import { rollProfile, makeCharacter, experienceForLevel } from '../src/engine/character.js';
+import { playerAttack, monsterTurn, statTouch } from '../src/engine/combat.js';
 import { splitPicFile, picRuns, decodePic } from '../src/data/pic.js';
 import { StrokeFont } from '../src/engine/strokefont.js';
 import { Font } from '../src/data/font.js';
@@ -138,14 +138,48 @@ t('character creation follows race base + 60 points', () => {
 });
 t('combat rolls are non-negative and sometimes connect', () => {
   const rng = new Rng(11), weapons = readWeapons(exe), armor = readArmor(exe);
-  const p = { level: 3, str: 25, luck: 18, agi: 18, combatBonus: 0, weapon: 6, armor: 2 };
+  const mk = () => ({ level: 3, str: 25, int: 10, wis: 10, con: 20, luck: 18, agi: 18, cls: 0, combatBonus: 0, weapon: 6, armor: 2,
+    armors: [1, 0, 1, 0, 0, 0, 0], hp: 1e6, hpMax: 1e6, sp: 0, spMax: 0, xp: 0, poisoned: 0, diseased: 0, eff: {} });
+  const plain = best.types.findIndex((t) => !t.breath && !t.drain && !t.touch && t.kind === 99);
   let hits = 0, taken = 0;
   for (let i = 0; i < 500; i++) {
+    const p = mk();
     const a = playerAttack(rng, p, { level: 3 }, best.types[0], weapons);
-    const b = monsterAttack(rng, p, { level: 3 }, best.types[0], armor);
+    const b = monsterTurn(rng, p, { level: 3 }, best.types[plain], armor, 3, 'NORTH').damage;
     assert.ok(a >= 0 && b >= 0); if (a) hits++; if (b) taken++;
   }
   assert.ok(hits > 50 && taken > 0);
+});
+t('monster specials: breath, drains, puffballs, sleep', () => {
+  const rng = new Rng(5), armor = readArmor(exe), T = best.types;
+  const mk = () => ({ level: 10, str: 20, int: 10, wis: 10, con: 20, luck: 10, agi: 10, cls: 0, combatBonus: 0, weapon: 0, armor: 2,
+    armors: [1, 0, 1, 0, 0, 0, 0], aEnchant: [0, 0, 3, 0, 0, 0, 0], hp: 1e6, hpMax: 1e6, sp: 5, spMax: 5, xp: 1e6,
+    poisoned: 0, diseased: 0, eff: {} });
+  const acid = T.findIndex((t) => t.breath === 3), puff = T.findIndex((t) => t.kind === 6);
+  const drainer = T.findIndex((t) => t.drain > 0 && !t.breath), poisoner = T.findIndex((t) => t.kind === 1 && !t.breath && !t.drain);
+  assert.ok(acid >= 0 && puff >= 0 && drainer >= 0 && poisoner >= 0);
+  let p = mk(), melted = false;
+  for (let i = 0; i < 40 && !melted; i++) { monsterTurn(rng, p, { level: 20 }, T[acid], armor, 20, 'N'); melted = p.armor === 0; }
+  assert.ok(melted && p.armors[2] === 0 && p.aEnchant[2] === 0);
+  p = mk(); const before = p.str + p.int + p.wis + p.con + p.agi + p.luck;
+  const r = monsterTurn(rng, p, { level: 5 }, T[puff], armor, 5, 'N');
+  assert.ok(r.vanish && r.damage === 0);
+  assert.equal(p.str + p.int + p.wis + p.con + p.agi + p.luck - before, Math.sign(T[puff].touch));
+  p = mk(); for (let i = 0; i < 200 && p.level === 10; i++) monsterTurn(rng, p, { level: 30 }, T[drainer], armor, 30, 'N');
+  assert.ok(p.level < 10 && p.xp < 1e6 && p.hpMax < 1e6);
+  p = mk(); for (let i = 0; i < 200 && !p.poisoned; i++) monsterTurn(rng, p, { level: 30 }, T[poisoner], armor, 30, 'N');
+  assert.equal(p.poisoned, 450);
+  p = mk(); p.eff.rPoison = 5; for (let i = 0; i < 100; i++) monsterTurn(rng, p, { level: 30 }, T[poisoner], armor, 30, 'N');
+  assert.equal(p.poisoned, 0);
+  p = mk(); const m = { level: 30, asleep: 3 };
+  const s = monsterTurn(rng, p, m, T[poisoner], armor, 0, 'N');
+  assert.ok(s.damage === 0 && m.asleep === 2);
+  const q = { str: 10, int: 10, wis: 10, con: 10, agi: 10, luck: 10 };
+  statTouch(q, -4); statTouch(q, 6); assert.deepEqual([q.con, q.luck, q.str], [9, 11, 10]);
+});
+t('experience thresholds follow 250 * 1.36^(n-1) - 130', () => {
+  assert.ok(Math.abs(experienceForLevel(1) - 120) < 1e-9);
+  assert.ok(Math.abs(experienceForLevel(2) - 210) < 1e-9);
 });
 console.log(`\n${passed} passed`);
 
@@ -218,7 +252,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     for (let c = 0; c < 7; c++) { assert.ok(weaponAllowed(c, 0)); assert.ok(armorAllowed(c, 0)); }
   });
   t3('inn applies every earned level and restores spell points', () => {
-    const p = mkP(3); p.jewels = 100; p.xp = 3 ** 5; p.sp = 0;
+    const p = mkP(3); p.jewels = 100; p.xp = 300; p.sp = 0;
     const hp0 = p.hpMax, wound = p.hpMax - 5; p.hp = 5;
     assert.equal(Town.innRest(new Rng(2), p), 3);
     assert.equal(p.level, 3); assert.equal(p.sp, p.spMax); assert.equal(p.jewels, 90);

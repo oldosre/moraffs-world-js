@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.7 — original renderer)
+## Status (v0.8 — monster specials)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -80,7 +80,7 @@ armour, ring and body-armour bonuses feed the combat formulas.
 
 Keys: arrows / keypad move, `F` fight, `C` cast, `I` use item, `T` wait,
 `U` up / enter, `D` down, `W` weapons, `A` armour, `M` money, `P` pockets,
-`K` trap door, `Z` zoom, `S` save, `Q` save and quit.
+`K` trap door, `Z` zoom, `X` whole-floor map, `S` save, `Q` save and quit.
 
 v0.7 replaces the view, map and text drawing with transcriptions of WORLD's
 own 1024x768x256 code, checked pixel for pixel against the original running
@@ -97,8 +97,20 @@ and the 64..255 colour cycling, and the vector stroke font read from the EXE.
 New characters now start in dungeon 0, as in the original. Not drawn: the
 original's mouse pointer and view hover frame.
 
-Not yet: monster specials (breath, poison, disease, drain) and monster
-spells, spell help pages, carrying weight (feather, fast move and
+v0.8 transcribes the monster's turn from WORLD.EXE (04C1:615C). Classic
+monsters cast no spells; their magic is breath (fire, ice, acid that
+destroys the worn armour, disease, poison), level drain (experience reset
+to the new level's threshold, health and spell points taken back), touches
+that lower or raise one attribute, poisoning and disease on a hit, and
+puffballs that burst on their first turn and change an attribute. Matching
+resistances halve breath and block drains, poison and disease. The melee
+formula now follows the original (floor-scaled damage, constitution
+reduction, gentle hits on level 0 characters), sleeping and held monsters
+can wake early on deep floors, and the inn uses the original experience
+curve, 250 x 1.36^(level-1) - 130. `X` shows the whole current floor's map
+at the original's expanded scale.
+
+Not yet: spell help pages, carrying weight (feather, fast move and
 invisibility are recorded but have no effect yet), quest dragons,
 wilderness (WORLDMAP.BIN).
 
