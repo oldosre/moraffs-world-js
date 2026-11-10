@@ -1,0 +1,11 @@
+{
+  "name": "moraffs-world-js",
+  "version": "0.1.0",
+  "description": "Browser reimplementation of Moraff's World that runs on your original game files",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/run.js"
+  }
+}

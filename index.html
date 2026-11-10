@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moraff's World (JS engine)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #000; color: #ccc; font: 14px system-ui, sans-serif; }
+  body { display: grid; place-items: center; }
+  canvas { width: min(100vw, calc(100vh * 4 / 3)); aspect-ratio: 4 / 3; image-rendering: pixelated; display: block; }
+  #status, #pick { position: fixed; left: 12px; white-space: pre-wrap; }
+  #status { top: 12px; } #pick { top: 140px; }
+</style>
+</head>
+<body>
+<canvas id="screen" width="1024" height="768" tabindex="0"></canvas>
+<div id="status"></div>
+<label id="pick" hidden>Or choose your Moraff's World folder: <input type="file" webkitdirectory multiple></label>
+<script type="module">
+  import { boot } from './src/main.js';
+  const status = document.getElementById('status');
+  const canvas = document.getElementById('screen');
+  const pick = document.getElementById('pick');
+  boot(canvas, status).then(() => canvas.focus()).catch((e) => {
+    status.textContent = 'Could not start: ' + e.message +
+      '\n\nStart the server with the path to your Moraff\'s World folder:\n  node server.js /path/to/MW';
+    pick.hidden = false;
+    console.error(e);
+  });
+  pick.querySelector('input').addEventListener('change', async (ev) => {
+    const files = {};
+    for (const f of ev.target.files) files[f.name.toUpperCase()] = new Uint8Array(await f.arrayBuffer());
+    pick.hidden = true;
+    boot(canvas, status, files).then(() => canvas.focus()).catch((e) => { status.textContent = 'Could not start: ' + e.message; });
+  });
+</script>
+</body>
+</html>
