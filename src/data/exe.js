@@ -111,3 +111,9 @@ export function readTownLists(exe) {
     temple: readPriceList(exe, 0x1fef, 5),         // cure, serious, heal all, poison, disease
   };
 }
+
+/** Spell names: four 30-entry pointer tables (permanent, preparation, wizard, priest). */
+export function readSpellNames(exe) {
+  return [0x4493, 0x44cf, 0x450b, 0x4547].map((base) =>
+    Array.from({ length: 30 }, (_, i) => exe.cstr(exe.u16(base + i * 2))));
+}

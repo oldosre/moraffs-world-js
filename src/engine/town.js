@@ -1,6 +1,7 @@
 // Town services on floor 0 (classic rules after the MIT native port's
 // reconstruction of WORLD's store, temple, bank and inn).
 import { CLASS, experienceForLevel } from './character.js';
+import { clearTownEffects } from './spells.js';
 
 export function spend(p, price) {
   if (p.jewels < price) return false;
@@ -67,6 +68,7 @@ export const INN_PRICE = 10;
 export function innRest(rng, p) {
   if (!spend(p, INN_PRICE)) return -1;
   p.ageHours += 8;
+  if (p.eff) clearTownEffects(p);
   let gained = 0;
   while (p.level < 3000 && p.xp >= experienceForLevel(p.level + 1)) {
     const [base, range, sp] = growth(p);

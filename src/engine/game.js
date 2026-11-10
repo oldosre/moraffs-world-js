@@ -3,6 +3,8 @@ import { Dungeon, MAP_W, MAP_H, RULES } from './dungeon.js';
 import { generateFloor, advanceMonsters } from './monsters.js';
 import { playerAttack, monsterAttack } from './combat.js';
 import { rollTreasure } from './loot.js';
+import { tickEffects, clearBattleEffects, battleEffect, preparationEffect, permanentEffect, payForCast, available, CAT, SOURCE, PILL_EFFECT } from './spells.js';
+import { PILLS } from './loot.js';
 
 const DX = [0, 0, -1, 1], DY = [-1, 1, 0, 0];
 const LEFT = [2, 3, 1, 0], RIGHT = [3, 2, 0, 1];
@@ -53,6 +55,11 @@ export class Game {
 
   counter(a, lines) {
     const p = this.player, t = this.bestiary.types[a.m.type];
+    if (a.m.asleep > 0 || a.m.held > 0) {
+      lines.push(`THE ${t.name} CANNOT ATTACK.`);
+      if (a.m.asleep > 0) a.m.asleep--; if (a.m.held > 0) a.m.held--;
+      return;
+    }
     const dmg = monsterAttack(this.rng, p, a.m, t, this.tables.armor);
     const dir = ['NORTH', 'SOUTH', 'WEST', 'EAST'][a.dir];
     if (dmg <= 0) lines.push(`${dir} MISSES.`);
@@ -71,15 +78,103 @@ export class Game {
     const dmg = playerAttack(this.rng, p, a.m, t, this.tables.weapons);
     if (dmg <= 0) lines.push('YOU MISS.');
     else { a.m.hp -= dmg; lines.push(`YOU HIT FOR ${dmg}.`); }
-    if (a.m.hp <= 0) {
-      this.monsters.splice(this.monsters.indexOf(a.m), 1);
-      this.loot = rollTreasure(this.rng, p, a.m, t, this.floor, this.tables.armor);
-      lines.push(`THE ${t.name} IS DEAD!`);
-    } else this.counter(a, lines);
+    if (a.m.hp <= 0) this.kill(a.m, lines);
+    else this.counter(a, lines);
+    tickEffects(p);
     this.messages = lines;
   }
 
+  kill(m, lines) {
+    const t = this.bestiary.types[m.type];
+    const i = this.monsters.indexOf(m);
+    if (i >= 0) this.monsters.splice(i, 1);
+    this.loot = rollTreasure(this.rng, this.player, m, t, this.floor, this.tables.armor);
+    clearBattleEffects(this.player);
+    lines.push(`THE ${t.name} IS DEAD!`);
+  }
+
+  /** Send a monster to a random open cell well away from the player. */
+  banish(m) {
+    for (let i = 0; i < 5000; i++) {
+      const x = this.rng.next() % MAP_W, y = this.rng.next() % MAP_H;
+      if (this.dungeon.rock(x, y, this.floor) || this.monsterAt(x, y)) continue;
+      if (Math.abs(x - this.x) + Math.abs(y - this.y) < 15) continue;
+      m.x = x; m.y = y; return;
+    }
+  }
+
+  /**
+   * Cast a spell (from book or item).  `target` is the created spell for the
+   * scroll/wand-making permanent spells.  Returns {ok, lines}.
+   */
+  cast(cat, idx, source, names, target) {
+    const p = this.player, level = Math.trunc(idx / 3) + 1, name = names[cat][idx];
+    const a = this.adjacent();
+    if (!available(p, cat, idx, source)) return { ok: false, lines: ['YOU CANNOT USE THAT SPELL.'] };
+    if (cat === CAT.PERMANENT && (a || this.floor !== 0)) return { ok: false, lines: ['PERMANENT SPELLS TAKE A MONTH', 'AND MUST BE CAST IN TOWN.'] };
+    if (cat === CAT.PREPARATION && a) return { ok: false, lines: ['NO TIME TO PREPARE IN BATTLE.'] };
+    if (cat >= CAT.WIZARD && !a) return { ok: false, lines: ['BATTLE SPELLS NEED A MONSTER.'] };
+    if (source === SOURCE.BOOK && p.sp < level) return { ok: false, lines: [`YOU NEED ${level} SPELL POINTS.`] };
+    const lines = [`${name}!`];
+    if (cat === CAT.PERMANENT) {
+      const m = permanentEffect(p, idx, target);
+      if (!m) return { ok: false, lines: ['THAT WOULD HAVE NO EFFECT.'] };
+      payForCast(p, cat, idx, source); lines.push(m); this.messages = lines; return { ok: true, lines };
+    }
+    if (cat === CAT.PREPARATION) {
+      const m = preparationEffect(this.rng, this, idx);
+      if (!m) return { ok: false, lines: ['THAT CANNOT WORK HERE.'] };
+      payForCast(p, cat, idx, source); lines.push(m); tickEffects(p); this.messages = lines; return { ok: true, lines };
+    }
+    payForCast(p, cat, idx, source);
+    const t = this.bestiary.types[a.m.type];
+    const r = battleEffect(this.rng, this, cat, idx, a.m, t);
+    if (r.kind === 'damage') {
+      a.m.hp -= r.amount; lines.push(`IT DOES ${r.amount} POINTS.`);
+      if (a.m.hp <= 0) this.kill(a.m, lines); else this.counter(a, lines);
+    } else if (r.kind === 'kill') this.kill(a.m, lines);
+    else if (r.kind === 'banish') { this.banish(a.m); clearBattleEffects(p); lines.push('THE MONSTER VANISHES.'); }
+    else if (r.kind === 'escape') { this.relocate(); clearBattleEffects(p); lines.push('YOU SLIP AWAY.'); }
+    else { lines.push(r.msg); this.counter(a, lines); }
+    tickEffects(p);
+    if (p.hp <= 0) this.dead = true;
+    this.messages = lines;
+    return { ok: true, lines };
+  }
+
+  /** Take a pill by colour name. */
+  takePill(color) {
+    const p = this.player, i = PILLS.indexOf(color);
+    if (i < 0 || !p.pills[i]) return null;
+    const [up, down] = PILL_EFFECT[color];
+    p.pills[i]--; p[up] += 4; p[down] = Math.max(0, p[down] - 2);
+    return [up, down];
+  }
+
+  /** Use a miscellaneous item. Returns lines, or null if not held. */
+  useItem(key) {
+    const p = this.player;
+    if (!p.items[key]) return null;
+    const a = this.adjacent();
+    switch (key) {
+      case 'slosher':
+        if (this.floor > RULES.majorDescendMax || this.floor >= RULES.maxFloor) return ['IT DOES NOT WORK THIS DEEP.'];
+        this.changeFloor(this.floor + 1); this.relocate(); return ['YOU SINK THROUGH THE FLOOR', `TO FLOOR ${this.floor}.`];
+      case 'healPotion': p.items.healPotion--; p.hp = p.hpMax; return ['YOU ARE FULLY HEALED.'];
+      case 'seeingStone': p.items.seeingStone--; this.visited.fill(1); return ['THE WHOLE FLOOR IS REVEALED', 'ON YOUR MAP. THE STONE CRUMBLES.'];
+      case 'teleportStone': p.items.teleportStone--; this.changeFloor(0); this.relocate(); return ['YOU ARE WHISKED BACK TO TOWN.'];
+      case 'grenade': {
+        if (!a) return ['SAVE IT FOR A MONSTER.'];
+        const t = this.bestiary.types[a.m.type];
+        if (t.imm === 100) { const lines = ['THE MONSTER CATCHES IT', 'AND TOSSES IT BACK UNUSED!']; this.counter(a, lines); return lines; }
+        p.items.grenade--; const lines = ['THE BLAST DESTROYS THE MONSTER.']; this.kill(a.m, lines); return lines;
+      }
+      default: return ['NOTHING HAPPENS.'];
+    }
+  }
+
   wait() {
+    if (this.player?.eff) tickEffects(this.player);
     const a = this.adjacent();
     if (a) { const lines = ['YOU WAIT.']; this.counter(a, lines); this.messages = lines; }
     else { this.turn(); this.say('TIME PASSES.'); }
@@ -191,6 +286,7 @@ export class Game {
     this.reveal();
     this.checkPit();
     this.turn();
+    if (this.player?.eff) tickEffects(this.player);
     return e === 1 ? 'door' : 'step';
   }
 

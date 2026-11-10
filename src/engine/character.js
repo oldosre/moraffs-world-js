@@ -1,3 +1,5 @@
+import { upgradeMagic } from './spells.js';
+
 // Character creation and growth (classic rules, after the MIT native port).
 export const CLASS = { FIGHTER: 0, WORSHIPPER: 1, MONK: 2, WIZARD: 3, PRIEST: 4, SAGE: 5, MAGE: 6 };
 export const STAT_KEYS = ['str', 'int', 'wis', 'con', 'agi', 'luck'];
@@ -47,7 +49,7 @@ export function makeCharacter(rng, { name, raceIndex, race, classIndex, profile 
     papers: Array.from({ length: 4 }, () => new Array(45).fill(0)),
   };
   c.sp = c.spMax;
-  return c;
+  return upgradeMagic(c);
 }
 
 export const experienceForLevel = (n) => { n = Math.max(1, n); return n ** 5; };

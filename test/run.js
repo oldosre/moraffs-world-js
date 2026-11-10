@@ -250,3 +250,91 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   });
   console.log(`${n} loot tests passed`);
 }
+
+// ---- spells & items ----
+{
+  const { readSpellNames } = await import('../src/data/exe.js');
+  const S = await import('../src/engine/spells.js');
+  const TownMod = await import('../src/engine/town.js');
+  let n = 0; const t5 = (name, fn) => { fn(); n++; console.log('ok -', name); };
+  const races = readRaces(exe);
+  const files = { dung: read('DUNG.BIN') };
+  const tables = { weapons: readWeapons(exe), armor: readArmor(exe) };
+  const mk = (cls, seed = 1) => { const r = new Rng(seed); return makeCharacter(r, { name: 'M', raceIndex: 0, race: races[0], classIndex: cls, profile: rollProfile(r, races[0]) }); };
+  const names = readSpellNames(exe);
+  t5('120 spell names read from WORLD.EXE', () => {
+    assert.equal(names.length, 4);
+    for (const cat of names) { assert.equal(cat.length, 30); for (const s of cat) assert.match(s, /^[A-Z][A-Z0-9 '\-.]+$/); }
+  });
+  t5('starting spellbooks by class', () => {
+    const count = (p) => p.spells.flat().filter(Boolean).length;
+    assert.equal(count(mk(0)), 0); assert.equal(count(mk(2)), 120); assert.equal(count(mk(3)), 2); assert.equal(count(mk(5)), 3);
+    assert.ok(mk(3).spells[S.CAT.WIZARD][1]); assert.ok(mk(4).spells[S.CAT.PRIEST][2]);
+  });
+  const fightGame = (cls, seed) => {
+    const p = mk(cls, seed); p.sp = p.spMax = 500; p.level = 10; p.hpMax = p.hp = 2000; p.wis = 40; p.int = 40;
+    const g = new Game(files, 1, { rng: new Rng(seed), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
+    g.changeFloor(5);
+    for (const m of g.monsters) for (let d = 0; d < 4; d++) {
+      const x = m.x - [0, 0, -1, 1][d], y = m.y - [-1, 1, 0, 0][d];
+      if (!D.rock(x, y, 5) && !g.monsterAt(x, y) && D.between(x, y, m.x, m.y, 5) === 3) { g.x = x; g.y = y; return { g, p, m }; }
+    }
+  };
+  t5('battle damage spell costs its level in SP and hurts the monster', () => {
+    const { g, p, m } = fightGame(2, 3);
+    const hp = m.hp, sp = p.sp;
+    const r = g.cast(S.CAT.WIZARD, 7, S.SOURCE.BOOK, names); // a fixed-50 spell
+    assert.ok(r.ok); assert.equal(p.sp, sp - 3);
+    assert.ok(m.hp === hp - 50 || !g.monsters.includes(m));
+  });
+  t5('battle spells refuse without a monster; permanent spells need town', () => {
+    const p = mk(2); p.sp = 50; p.spMax = 50;
+    const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
+    assert.ok(!g.cast(S.CAT.WIZARD, 1, S.SOURCE.BOOK, names).ok);
+    g.changeFloor(3); assert.ok(!g.cast(S.CAT.PERMANENT, 1, S.SOURCE.BOOK, names).ok);
+  });
+  t5('permanent spell in town spends SP and max SP; enchant feeds combat', () => {
+    const p = mk(2); p.sp = p.spMax = 50;
+    const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
+    const r = g.cast(S.CAT.PERMANENT, 6, S.SOURCE.BOOK, names); // weapon +2
+    assert.ok(r.ok); assert.equal(p.wEnchant[0], 2); assert.equal(p.spMax, 47); assert.equal(p.sp, 47);
+    assert.ok(!g.cast(S.CAT.PERMANENT, 6, S.SOURCE.BOOK, names).ok, 'no effect twice');
+  });
+  t5('scroll creation, then fighters read only papers', () => {
+    const p = mk(2); p.sp = p.spMax = 50;
+    const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
+    assert.ok(g.cast(S.CAT.PERMANENT, 2, S.SOURCE.BOOK, names, { cat: S.CAT.WIZARD, idx: 5 }).ok);
+    assert.equal(p.scrolls[S.CAT.WIZARD][5], 1);
+    const f = mk(0); f.scrolls[2][5] = 1; f.papers[2][5] = 1;
+    assert.ok(!S.available(f, 2, 5, S.SOURCE.SCROLL)); assert.ok(S.available(f, 2, 5, S.SOURCE.PAPER));
+  });
+  t5('wand charge used; sleep stops counterattacks; effects expire', () => {
+    const { g, p, m } = fightGame(3, 5);
+    p.wands[S.CAT.WIZARD][0] = 2; m.level = 1;
+    g.cast(S.CAT.WIZARD, 0, S.SOURCE.WAND, names);
+    assert.equal(p.wands[S.CAT.WIZARD][0], 1);
+    assert.ok(m.asleep > 0 || best.types[m.type].imm >= 100);
+    g.cast(S.CAT.PRIEST, 1, S.SOURCE.BOOK, names) ; // may be unknown for wizard -> refused
+    p.spells[S.CAT.WIZARD][2] = 1; g.cast(S.CAT.WIZARD, 2, S.SOURCE.BOOK, names);
+    assert.equal(p.eff.protect, 1);
+    for (let i = 0; i < 70; i++) S.tickEffects(p);
+    assert.equal(p.eff.protect, 0);
+  });
+  t5('preparation enchantments clear at the inn; pills trade stats', () => {
+    const p = mk(4); p.sp = p.spMax = 30; p.jewels = 100;
+    const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
+    const str = p.str;
+    p.spells[1][8] = 1; assert.ok(g.cast(1, 8, S.SOURCE.BOOK, names).ok); assert.equal(p.str, str + 5);
+    TownMod.innRest(new Rng(1), p);
+    assert.equal(p.str, str); assert.equal(p.eff.strBonus, 0);
+    p.pills[1] = 1; const int0 = p.int, agi0 = p.agi; g.takePill('GREEN');
+    assert.equal(p.int, int0 + 4); assert.equal(p.agi, agi0 - 2); assert.equal(p.pills[1], 0);
+  });
+  t5('items: potion heals, teleport returns to town, grenade kills', () => {
+    const { g, p, m } = fightGame(0, 7);
+    p.items.healPotion = 1; p.hp = 3; g.useItem('healPotion'); assert.equal(p.hp, p.hpMax);
+    if (best.types[m.type].imm !== 100) { p.items.grenade = 1; g.useItem('grenade'); assert.ok(!g.monsters.includes(m)); assert.ok(g.loot); }
+    p.items.teleportStone = 1; g.useItem('teleportStone'); assert.equal(g.floor, 0);
+  });
+  console.log(`${n} spell tests passed`);
+}

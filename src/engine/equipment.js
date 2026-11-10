@@ -1,4 +1,5 @@
 import { upgradeInventory } from './loot.js';
+import { upgradeMagic } from './spells.js';
 
 // Class restrictions on weapons and armour (classic rules, after the MIT
 // native port's combat_weapon_allowed / combat_armor_allowed).
@@ -34,5 +35,6 @@ export function upgradeCharacter(p) {
   if (p.raise === undefined) p.raise = { floor: 0, x: 0x38, y: 0x3c };
   p.ageHours ??= 0;
   upgradeInventory(p);
+  upgradeMagic(p);
   return p;
 }

@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.5 — loot)
+## Status (v0.6 — spells and items)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -65,12 +65,26 @@ papers. `M` shows money, `P` lists pockets, `K` uses a trap door when you
 hold its key. Pills, potions, scrolls and wands are stored now and become
 usable with the item/spell step.
 
-Keys: arrows / keypad move, `F` fight, `T` wait, `U` up / enter, `D` down,
-`W` weapons, `A` armour, `M` money, `P` pockets, `K` trap door, `Z` zoom,
-`S` save, `Q` save and quit.
+v0.6 adds magic. `C` casts from your spellbook: permanent spells (in town;
+they cost maximum spell points too), preparation spells (outside battle)
+and wizard or priest battle spells (against an adjacent monster). Each costs
+its level in spell points. Spell names are read from WORLD.EXE. Classes
+start with the original spellbooks (monks know every spell; fighters none);
+more magic comes from scrolls, wands and papers, and from the permanent
+spells that write scrolls and charge wands. `I` uses items: scrolls, wands
+and papers (fighters may only use papers), the six vitamin pills, the floor
+slosher, healing potion, seeing and teleport stones, and the grenade.
+Battle buffs, protection, resistances and power-weapon dice tick down per
+action; preparation enchantments last until the inn; permanent weapon,
+armour, ring and body-armour bonuses feed the combat formulas.
 
-Not yet: monster specials (breath, poison, disease, drain) and spells, player
-spells and item use (spell names), carrying weight, quest dragons,
+Keys: arrows / keypad move, `F` fight, `C` cast, `I` use item, `T` wait,
+`U` up / enter, `D` down, `W` weapons, `A` armour, `M` money, `P` pockets,
+`K` trap door, `Z` zoom, `S` save, `Q` save and quit.
+
+Not yet: monster specials (breath, poison, disease, drain) and monster
+spells, spell help pages, carrying weight (feather, fast move and
+invisibility are recorded but have no effect yet), quest dragons,
 wilderness (WORLDMAP.BIN).
 
 Values come from the original EXE, so a few differ from the native port,
@@ -96,6 +110,7 @@ src/engine/save.js       save slots, export/import, validation
 src/engine/equipment.js  class restrictions, save upgrades
 src/engine/town.js       store, temple, bank, inn rules
 src/engine/loot.js       post-kill treasure stages
+src/engine/spells.js     spellbooks, spell effects, effect timers
 src/engine/render.js four-way views, sprites, map
 src/engine/video.js  1024x768 indexed framebuffer, text
 src/main.js          browser bootstrap and input

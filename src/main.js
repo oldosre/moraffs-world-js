@@ -1,5 +1,5 @@
 // Browser bootstrap: load the player's original files, then run the screens.
-import { ExeImage, readWeapons, readArmor, readRaces, readMonsters, readPicSlotFlags, readTownLists } from './data/exe.js';
+import { ExeImage, readWeapons, readArmor, readRaces, readMonsters, readPicSlotFlags, readTownLists, readSpellNames } from './data/exe.js';
 import { splitPicFile, picRuns, decodePic } from './data/pic.js';
 import { Font } from './data/font.js';
 import { buildPalette, C } from './data/palette.js';
@@ -14,6 +14,8 @@ import { SaveStore, serialize, restore, SLOTS } from './engine/save.js';
 import { weaponAllowed, armorAllowed } from './engine/equipment.js';
 import * as Town from './engine/town.js';
 import { takeStones, STONES, PILLS, ITEM_NAMES, SPELL_FAMILY } from './engine/loot.js';
+import { CAT, SOURCE, CAT_NAMES, CREATE, available, canReadBook, PILL_EFFECT } from './engine/spells.js';
+import { CLASS } from './engine/character.js';
 
 const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC', 'WALL.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
@@ -35,6 +37,7 @@ export function loadAssets(f) {
     tables: { weapons: readWeapons(exe), armor: readArmor(exe), races: readRaces(exe), town: readTownLists(exe) },
     bestiary: new Bestiary(readMonsters(exe), readPicSlotFlags(exe)),
     roll: parseRoll(f['ROLL.TXT']),
+    spellNames: readSpellNames(exe),
     pics: splitPicFile(f['WORLD.PIC']).map(picRuns),
     walls: splitPicFile(f['WALL.PIC']).map((r) => decodePic(r, 0)),
     font: new Font(f['360X480.FNT']),
@@ -90,9 +93,9 @@ export async function boot(canvas, status, filesOverride) {
     renderer.views(game);
     renderer.minimap(game);
     if (ui) { /* pane drawn last */ }
-    const x = SX(0x48c), step = 21;
+    const x = SX(0x48c), step = 18;
     const M = (xx, yy, s, c) => video.text(xx, yy, s, c, 1, 1, 12, 17);
-    [['ARROWS', 'MOVE'], ['F', 'FIGHT'], ['T', 'WAIT'], ['U', 'UP OR ENTER'], ['D', 'DOWN'], ['Z', 'ZOOM VIEWS'], ['W', 'WEAPONS'], ['A', 'ARMOR'], ['M', 'MONEY'], ['P', 'POCKETS'], ['K', 'TRAP DOOR'], ['S', 'SAVE'], ['Q', 'SAVE AND QUIT']]
+    [['ARROWS', 'MOVE'], ['F', 'FIGHT'], ['C', 'CAST SPELL'], ['I', 'USE ITEM'], ['T', 'WAIT'], ['U', 'UP OR ENTER'], ['D', 'DOWN'], ['Z', 'ZOOM VIEWS'], ['W', 'WEAPONS'], ['A', 'ARMOR'], ['M', 'MONEY'], ['P', 'POCKETS'], ['K', 'TRAP DOOR'], ['S', 'SAVE'], ['Q', 'SAVE AND QUIT']]
       .forEach(([k, t], i) => { M(x, i * step, k, 4); M(x + video.textWidth('ARROWS') + 12, i * step, t, 8); });
     let y = 4;
     for (const line of game.messages) { T(4, y, line, 4); y += SY(38); }
@@ -173,8 +176,20 @@ export async function boot(canvas, status, filesOverride) {
   let ui = null;
   const PANE_W = SX(0x2d3), PANE_H = SY(0x1ae), ROW = 22;
   const P = (x, y, str, c) => video.text(x, y, str, c, 1, 1, 12, 17);
+  const HOTKEYS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234';
   function drawUi() {
     if (!ui) return;
+    if (ui.kind === 'grid') {
+      video.fill(0, 0, W, PANE_H, 0);
+      P(4, 2, ui.title, 4);
+      const colW = Math.trunc(W / 3);
+      ui.entries.forEach((en, i) => {
+        const col = Math.trunc(i / 10), row = i % 10;
+        video.text(4 + col * colW, 26 + row * 23, `${HOTKEYS[i]}) ${en.text}`.slice(0, 30), en.ok ? (en.color ?? 8) : 13, 13, 16, 12, 17);
+      });
+      P(4, PANE_H - 22, ui.foot ?? 'PICK A LETTER, ESC CANCELS', 15);
+      return;
+    }
     video.fill(0, 0, PANE_W, PANE_H, 0);
     let y = 2;
     const line = (str, c) => { P(4, y, str, c); y += ROW; };
@@ -199,6 +214,11 @@ export async function boot(canvas, status, filesOverride) {
       return;
     }
     if (k === 'Escape') { ui = null; cur.onLeave?.(); return; }
+    if (cur.kind === 'grid') {
+      const i = HOTKEYS.indexOf(k);
+      if (i >= 0 && i < cur.entries.length) cur.onPick(i);
+      return;
+    }
     const n = Number(k);
     if (k >= '1' && k <= '9' && n <= cur.items.length) cur.onPick(n - 1);
   }
@@ -322,6 +342,85 @@ export async function boot(canvas, status, filesOverride) {
     message(lines.slice(0, 10));
   }
 
+  // ---- magic ----
+  const SN = () => A.spellNames;
+  const LEVEL_COLORS = [6, 8, 3, 4, 5, 7, 6, 8, 3, 4];
+  function afterAction(lines) {
+    const go = () => {
+      if (game.loot) { const ev = game.loot; game.loot = null; showLoot(ev); }
+      else if (game.dead) onDeath();
+      else saveNow();
+    };
+    if (lines) message(lines, go); else go();
+  }
+  function spellGrid(title, cat, entryFor, onPick, foot) {
+    ui = { kind: 'grid', title, foot, entries: Array.from({ length: 30 }, (_, i) => entryFor(i)), onPick };
+  }
+  function bookEntry(cat) {
+    const p = game.player;
+    return (i) => ({ text: `${SN()[cat][i]} (${Math.trunc(i / 3) + 1})`, ok: available(p, cat, i, SOURCE.BOOK), color: LEVEL_COLORS[Math.trunc(i / 3)] });
+  }
+  function doCast(cat, i, source) {
+    if (cat === CAT.PERMANENT && CREATE[i] && available(game.player, cat, i, source)) {
+      const [kind, maxLevel] = CREATE[i];
+      return menu([[`CREATE A ${kind.toUpperCase()} OF WHICH TYPE?`, 4]],
+        [{ text: 'PREPARATION' }, { text: 'WIZARD BATTLE' }, { text: 'PRIEST BATTLE' }], (n) => {
+          const tc = n + 1;
+          spellGrid(`${kind.toUpperCase()} SPELL, UP TO LEVEL ${maxLevel}:`, tc,
+            (j) => ({ text: `${SN()[tc][j]} (${Math.trunc(j / 3) + 1})`, ok: Math.trunc(j / 3) < maxLevel, color: LEVEL_COLORS[Math.trunc(j / 3)] }),
+            (j) => {
+              if (Math.trunc(j / 3) >= maxLevel) return;
+              ui = null; const r = game.cast(cat, i, source, SN(), { cat: tc, idx: j }); afterAction(r.lines);
+            });
+        });
+    }
+    ui = null;
+    const r = game.cast(cat, i, source, SN());
+    afterAction(r.lines);
+  }
+  function castMenu() {
+    const p = game.player;
+    menu([['WHICH KIND OF SPELL?', 8], [`SPELL POINTS: ${Math.floor(p.sp)} OF ${Math.floor(p.spMax)}`, 7]],
+      CAT_NAMES.map((n, c) => ({ text: `${n} SPELLS`, dim: !canReadBook(p.cls, c) })), (c) => {
+        if (!canReadBook(p.cls, c)) return message(['YOUR CLASS CANNOT READ', 'THAT KIND OF SPELLBOOK.']);
+        spellGrid(`${CAT_NAMES[c]} SPELLS  -  SP ${Math.floor(p.sp)} OF ${Math.floor(p.spMax)}  -  COST IS LEVEL`, c, bookEntry(c), (i) => {
+          if (!available(p, c, i, SOURCE.BOOK)) return message(['YOU DO NOT KNOW THAT SPELL.']);
+          doCast(c, i, SOURCE.BOOK);
+        });
+      });
+  }
+  function itemSpellMenu(source) {
+    const p = game.player, name = ['', 'SCROLL', 'WAND', 'PAPER'][source];
+    if (p.cls === CLASS.FIGHTER && source !== SOURCE.PAPER) return message(['FIGHTERS CAN ONLY USE', 'MAGIC PAPER.']);
+    const inv = source === SOURCE.SCROLL ? p.scrolls : source === SOURCE.WAND ? p.wands : p.papers;
+    menu([[`WHICH KIND OF ${name}?`, 8]], CAT_NAMES.map((n, c) => ({ text: `${n} (${inv[c].reduce((a, b) => a + b, 0)})` })), (c) => {
+      spellGrid(`${CAT_NAMES[c]} ${name}S`, c,
+        (i) => ({ text: `${SN()[c][i]}${inv[c][i] ? ' X' + inv[c][i] : ''}`, ok: inv[c][i] > 0, color: LEVEL_COLORS[Math.trunc(i / 3)] }),
+        (i) => { if (!inv[c][i]) return message([`YOU HAVE NO SUCH ${name}.`]); doCast(c, i, source); });
+    });
+  }
+  function itemMenu() {
+    menu([['USE WHICH TYPE OF ITEM?', 8]], [{ text: 'SCROLL' }, { text: 'WAND' }, { text: 'PAPER' }, { text: 'PILL' }, { text: 'OTHER' }], (n) => {
+      if (n < 3) return itemSpellMenu(n + 1);
+      const p = game.player;
+      if (n === 3) {
+        return menu([['TAKE WHICH PILL?', 8]], PILLS.map((c, i) => ({ text: `${c} PILL (${p.pills[i]})`, dim: !p.pills[i] })), (i) => {
+          const r = game.takePill(PILLS[i]);
+          if (!r) return message(['YOU HAVE NO PILL OF THAT COLOR.']);
+          const NAMES = { str: 'STRENGTH', int: 'INTELLIGENCE', wis: 'WISDOM', con: 'CONSTITUTION', agi: 'DEXTERITY', luck: 'LUCK' };
+          ui = null; afterAction([`YOUR ${NAMES[r[0]]} RISES BY 4`, `AND YOUR ${NAMES[r[1]]} FALLS BY 2.`]);
+        });
+      }
+      const keys = ['slosher', 'healPotion', 'seeingStone', 'teleportStone', 'grenade'];
+      menu([['USE WHICH ITEM?', 8]], keys.map((k) => ({ text: `${ITEM_NAMES[k]} (${p.items[k]})`, dim: !p.items[k] })), (i) => {
+        const key = keys[i];
+        const r = game.useItem(key);
+        if (!r) return message(['YOU DO NOT HAVE ONE.']);
+        ui = null; afterAction(r);
+      });
+    });
+  }
+
   function onDeath() {
     if (game.raiseDead()) {
       message(['YOU HAVE DIED!', 'YOUR RAISE CONTRACT SAVES YOU.', 'YOU LOSE ONE CONSTITUTION.']);
@@ -404,6 +503,8 @@ export async function boot(canvas, status, filesOverride) {
         if (e.code in moves) game.step(moves[e.code]);
         else if (k === 'F') { game.fight(); if (game.loot) { const ev = game.loot; game.loot = null; showLoot(ev); } }
         else if (k === 'M') moneyView();
+        else if (k === 'C') castMenu();
+        else if (k === 'I') itemMenu();
         else if (k === 'P') pockets();
         else if (k === 'K') {
           const r = game.trapDoor();
