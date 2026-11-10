@@ -91,7 +91,8 @@ taken from the character's height, sprite placement and scaling for
 monsters and ladders (including the large adjacent monster with its level,
 hit point and experience labels), the map window (walls, door marks, corner
 dots, ladder and trap door marks, scrolling only near its edge, cells marked
-as the views draw them, kept per floor), the palette with its original quirks
+as the views draw them, kept per floor and saved with the character as
+bit-packed base64, 1,100 bytes per explored floor), the palette with its original quirks
 and the 64..255 colour cycling, and the vector stroke font read from the EXE.
 New characters now start in dungeon 0, as in the original. Not drawn: the
 original's mouse pointer and view hover frame.

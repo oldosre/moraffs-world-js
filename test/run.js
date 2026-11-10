@@ -174,6 +174,16 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     assert.deepEqual(other.importData(JSON.parse(JSON.stringify(store.exportAll()))), [2]);
     assert.equal(state(restore(other.read(2), files, mk())), state(g));
   });
+  t2('explored maps of every floor survive save, export and import', () => {
+    const k = new Game(files, 0, { ...mk(), player, start: { x: 0x38, y: 0x3c } });
+    const floors = [0, 1, 2, 77, 120, 250];
+    for (const f of floors) { k.changeFloor(f); for (let i = 0; i < 40; i++) k.mark((i * 7 + f) % 80, (i * 3 + f) % 110); }
+    const src = new SaveStore(new MemStorage()); src.write(4, serialize(k));
+    const back = new SaveStore(new MemStorage()); back.importData(JSON.parse(JSON.stringify(src.exportAll())));
+    const h = restore(back.read(4), files, mk());
+    for (const f of floors) assert.equal([...h.maps.get(f)].join(''), [...k.maps.get(f)].join(''), `floor ${f} map`);
+    h.changeFloor(77); assert.ok(h.visited.some(Boolean), 'returning to a floor shows its map');
+  });
   t2('malformed saves are rejected; damaged slots are reported', () => {
     assert.throws(() => validate({ format: 'other' }));
     assert.throws(() => store.importData({ format: 'moraffs-world-js-save-bundle', slots: { 1: { format: 'moraffs-world-js-save', player: { name: 'X' }, floor: 999 } } }));

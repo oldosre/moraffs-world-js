@@ -29,7 +29,7 @@ export function serialize(game) {
     dungeon: game.dungeon.number, floor: game.floor, x: game.x, y: game.y,
     viewMode: game.viewMode, rng: game.rng.s >>> 0,
     visited: bitsToB64(game.visited),
-    maps: [...(game.maps ?? [])].filter(([f]) => f !== game.floor).map(([floor, bits]) => ({ floor, bits: bitsToB64(bits) })),
+    maps: [...(game.maps ?? [])].filter(([f, bits]) => f !== game.floor && bits.some((b) => b)).map(([floor, bits]) => ({ floor, bits: bitsToB64(bits) })),
     monsters: [...game.monsterCache].map(([floor, list]) => ({ floor, list: list.map((m) => [m.x, m.y, m.type, m.level, m.hp, m.maxHp]) })),
     pits: [...game.pits].map(([floor, set]) => ({ floor, cells: [...set] })),
   };
@@ -69,7 +69,7 @@ export function restore(s, files, ctx) {
   game.floor = s.floor; game.x = s.x; game.y = s.y; game.viewMode = s.viewMode ?? 0;
   game.loadMonsters();
   game.maps = new Map();
-  for (const m of s.maps ?? []) if (Number.isInteger(m.floor) && typeof m.bits === 'string') game.maps.set(m.floor, b64ToBits(m.bits, MAP_W * MAP_H));
+  for (const m of s.maps ?? []) if (Number.isInteger(m.floor) && m.floor >= 0 && typeof m.bits === 'string') game.maps.set(m.floor, b64ToBits(m.bits, MAP_W * MAP_H));
   game.maps.set(game.floor, b64ToBits(s.visited, MAP_W * MAP_H));
   game.visited = game.maps.get(game.floor);
   game.reveal();

@@ -197,8 +197,6 @@ export class Game {
     if (!this.maps) this.maps = new Map();
     if (!this.maps.has(this.floor)) this.maps.set(this.floor, new Uint8Array(MAP_W * MAP_H));
     this.visited = this.maps.get(this.floor);
-    this.maps.delete(this.floor); this.maps.set(this.floor, this.visited);   // most recent last
-    while (this.maps.size > 60) this.maps.delete(this.maps.keys().next().value);
   }
 
   resetView() { this.useFloorMap(); this.mapOrigin = null; this.reveal(); }
