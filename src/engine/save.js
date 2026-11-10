@@ -29,6 +29,7 @@ export function serialize(game) {
     dungeon: game.dungeon.number, floor: game.floor, x: game.x, y: game.y,
     viewMode: game.viewMode, rng: game.rng.s >>> 0,
     visited: bitsToB64(game.visited),
+    maps: [...(game.maps ?? [])].filter(([f]) => f !== game.floor).map(([floor, bits]) => ({ floor, bits: bitsToB64(bits) })),
     monsters: [...game.monsterCache].map(([floor, list]) => ({ floor, list: list.map((m) => [m.x, m.y, m.type, m.level, m.hp, m.maxHp]) })),
     pits: [...game.pits].map(([floor, set]) => ({ floor, cells: [...set] })),
   };
@@ -49,7 +50,7 @@ export function validate(s) {
   for (const k of ['str', 'int', 'wis', 'con', 'agi', 'luck', 'level', 'hp', 'hpMax', 'race', 'cls'])
     int(p[k], 0, 1e9, `character ${k}`);
   int(s.floor, 0, 250, 'floor'); int(s.x, 0, MAP_W - 1, 'x'); int(s.y, 0, MAP_H - 1, 'y');
-  int(s.dungeon, 1, 65535, 'dungeon number');
+  int(s.dungeon, 0, 65535, 'dungeon number');
   if (typeof s.visited !== 'string') throw new Error('bad map memory');
   for (const f of s.monsters ?? []) {
     int(f.floor, 1, 250, 'monster floor');
@@ -67,7 +68,10 @@ export function restore(s, files, ctx) {
   game.pits = new Map((s.pits ?? []).map((f) => [f.floor, new Set(f.cells)]));
   game.floor = s.floor; game.x = s.x; game.y = s.y; game.viewMode = s.viewMode ?? 0;
   game.loadMonsters();
-  game.visited = b64ToBits(s.visited, MAP_W * MAP_H);
+  game.maps = new Map();
+  for (const m of s.maps ?? []) if (Number.isInteger(m.floor) && typeof m.bits === 'string') game.maps.set(m.floor, b64ToBits(m.bits, MAP_W * MAP_H));
+  game.maps.set(game.floor, b64ToBits(s.visited, MAP_W * MAP_H));
+  game.visited = game.maps.get(game.floor);
   game.reveal();
   return game;
 }

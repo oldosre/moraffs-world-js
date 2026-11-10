@@ -9,6 +9,7 @@ import { Bestiary, generateFloor } from '../src/engine/monsters.js';
 import { rollProfile, makeCharacter } from '../src/engine/character.js';
 import { playerAttack, monsterAttack } from '../src/engine/combat.js';
 import { splitPicFile, picRuns, decodePic } from '../src/data/pic.js';
+import { StrokeFont } from '../src/engine/strokefont.js';
 import { Font } from '../src/data/font.js';
 import { buildPalette } from '../src/data/palette.js';
 import { Dungeon, MAP_W, MAP_H } from '../src/engine/dungeon.js';
@@ -28,6 +29,7 @@ let passed = 0;
 const t = (name, fn) => { fn(); passed++; console.log('ok -', name); };
 
 const exe = new ExeImage(read('WORLD.EXE'));
+const best = new Bestiary(readMonsters(exe), readPicSlotFlags(exe));
 t('WORLD.EXE unpacks to the 216,472-byte load image', () => assert.equal(exe.image.length, 216472));
 t('DGROUP located', () => assert.equal(exe.dgroup, 0x2bb9));
 t('weapon table reads 12 named records', () => {
@@ -62,15 +64,41 @@ t('floor 0 has all five town location types', () => {
   for (let y = 0; y < MAP_H; y++) for (let x = 0; x < MAP_W; x++) seen.add(D.shopType(x, y, 0));
   for (let k = 1; k <= 5; k++) assert.ok(seen.has(k));
 });
-t('a full frame renders headlessly', () => {
+// Reference hashes of palette-index framebuffer regions taken from the
+// original game running in DOSBox (1024x768x256, ET4000): a new character in
+// dungeon 0 at the town start, and on floor 2 next to a monster.
+const fnvRegion = (px, [x1, y1, x2, y2]) => { let h = 0x811c9dc5; for (let y = y1; y <= y2; y++) for (let x = x1; x <= x2; x++) h = Math.imul(h ^ px[y * 1024 + x], 0x01000193) >>> 0; return h; };
+function viewRig() {
   const v = new Video();
-  v.font = new Font(read('360X480.FNT'));
   const r = new Renderer(v, { pics: splitPicFile(read('WORLD.PIC')).map(picRuns),
-    wallTex: splitPicFile(read('WALL.PIC')).map((x) => decodePic(x, 0)) });
-  const g = new Game({ dung: read('DUNG.BIN') });
+    door: splitPicFile(read('WALL.PIC')).map(picRuns)[0], wall: splitPicFile(read('WALL.PIC')).map(picRuns)[1] });
+  const g = new Game({ dung: read('DUNG.BIN') }, 0, { bestiary: best, start: { x: 56, y: 60 } });
+  g.player = { height: 109 };
+  return { v, r, g };
+}
+t('town views match the original pixel for pixel', () => {
+  const { v, r, g } = viewRig();
+  g.monsters = []; r.views(g);
+  assert.equal(fnvRegion(v.px, [462, 388, 740, 742]), 0x34ad6e2e);
+  assert.equal(fnvRegion(v.px, [742, 275, 1022, 658]), 0xfe4f50eb);
+});
+t('floor 2 view with an adjacent monster matches the original', () => {
+  const { v, r, g } = viewRig();
+  g.floor = 2; g.x = 54; g.y = 61; g.monsters = [{ x: 53, y: 61, type: 8 }]; r.views(g);
+  assert.equal(fnvRegion(v.px, [181, 305, 459, 620]), 0xc71a6d9b);
+});
+t('a full frame with map renders headlessly', () => {
+  const { v, r, g } = viewRig();
   r.views(g); r.minimap(g);
   let nonzero = 0; for (const p of v.px) if (p) nonzero++;
   assert.ok(nonzero > 100000);
+  assert.ok(g.seen(55, 61), 'rendering marks visible cells on the map');
+});
+t('stroke font draws text from the EXE glyph table', () => {
+  const v = new Video(), sf = new StrokeFont(exe);
+  sf.text(v, 285, 436, 0, 'LEVEL:2', 15);
+  let n = 0; for (const p of v.px) if (p === 15) n++;
+  assert.equal(n, 708);
 });
 t('race table: 8 races with six stats and body sizes', () => {
   const r = readRaces(exe);
@@ -85,7 +113,6 @@ t('ROLL.TXT yields seven class names', () => {
   const r = parseRoll(read('ROLL.TXT'));
   assert.equal(r.classes.filter(Boolean).length, 7);
 });
-const best = new Bestiary(readMonsters(exe), readPicSlotFlags(exe));
 t('112 monster records; every ordinary spawnable type has loaded art', () => {
   assert.equal(best.types.length, 112);
   let n = 0;

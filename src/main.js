@@ -2,10 +2,11 @@
 import { ExeImage, readWeapons, readArmor, readRaces, readMonsters, readPicSlotFlags, readTownLists, readSpellNames } from './data/exe.js';
 import { splitPicFile, picRuns, decodePic } from './data/pic.js';
 import { Font } from './data/font.js';
-import { buildPalette, C } from './data/palette.js';
+import { buildPalette, cyclePalette, CYCLE_HZ, C } from './data/palette.js';
 import { parseRoll } from './data/roll.js';
 import { Video, W, H, SX, SY } from './engine/video.js';
-import { Renderer } from './engine/render.js';
+import { Renderer, designRect } from './engine/render.js';
+import { StrokeFont } from './engine/strokefont.js';
 import { Game } from './engine/game.js';
 import { Rng } from './engine/rng.js';
 import { Bestiary } from './engine/monsters.js';
@@ -13,7 +14,7 @@ import { rollProfile, makeCharacter, STAT_KEYS } from './engine/character.js';
 import { SaveStore, serialize, restore, SLOTS } from './engine/save.js';
 import { weaponAllowed, armorAllowed } from './engine/equipment.js';
 import * as Town from './engine/town.js';
-import { takeStones, STONES, PILLS, ITEM_NAMES, SPELL_FAMILY } from './engine/loot.js';
+import { takeStones, STONES, PILLS, ITEM_NAMES, SPELL_FAMILY, monsterXp } from './engine/loot.js';
 import { CAT, SOURCE, CAT_NAMES, CREATE, available, canReadBook, PILL_EFFECT } from './engine/spells.js';
 import { CLASS } from './engine/character.js';
 
@@ -39,12 +40,23 @@ export function loadAssets(f) {
     roll: parseRoll(f['ROLL.TXT']),
     spellNames: readSpellNames(exe),
     pics: splitPicFile(f['WORLD.PIC']).map(picRuns),
-    walls: splitPicFile(f['WALL.PIC']).map((r) => decodePic(r, 0)),
+    walls: splitPicFile(f['WALL.PIC']).map(picRuns),
     font: new Font(f['360X480.FNT']),
     dung: f['DUNG.BIN'],
   };
 }
 
+// Legend rows: [green text, yellow hotkeys], 19 columns, second column at 9.
+const LEGEND_ROWS = [['WEAPONS', 0, 'MONEY', 0], ['ARMOR', 0, 'POCKETS', 0], ['ZOOM', 0, 'CAST SPELL', 0],
+  ['FIGHT', 0, 'USE ITEM', 4], ['WAIT', 3, 'UP', 0], ['DOWN', 0, 'TRAP KEY', 5], ['SAVE', 0, 'QUIT-SAVE', 0]];
+const LEGEND = LEGEND_ROWS.map(([a, ka, b, kb]) => {
+  const row = (a.padEnd(9) + b).padEnd(19).split('');
+  const hot = ' '.repeat(19).split('');
+  hot[ka] = row[ka]; hot[9 + kb] = row[9 + kb];
+  row[ka] = ' '; row[9 + kb] = ' ';
+  return [row.join(''), hot.join('')];
+});
+const LEGEND_Y = [0, 0x28, 0x4f, 0x76, 0x9d, 0xc4, 0xea, 0x114, 0x13b, 0x162, 0x188];
 const STAT_LABELS = ['STRENGTH:', 'INTELLIGENCE:', 'WISDOM:', 'CONSTITUTION:', 'AGILITY:', 'LUCK:'];
 
 export async function boot(canvas, status, filesOverride) {
@@ -53,13 +65,15 @@ export async function boot(canvas, status, filesOverride) {
   const rng = new Rng();
   const video = new Video();
   video.font = A.font;
-  const renderer = new Renderer(video, { pics: A.pics, wallTex: A.walls });
+  const renderer = new Renderer(video, { pics: A.pics, door: A.walls[0], wall: A.walls[1] });
   const ctx2d = canvas.getContext('2d');
   const img = ctx2d.createImageData(W, H);
   status.textContent = '';
 
-  const D = (x, y, s, c) => video.text(SX(x), SY(y), s, c);           // design-unit text
-  const T = (x, y, s, c) => video.text(x, y, s, c, 7, 6, 12, 17);     // HUD text
+  // All text uses WORLD's vector font, positioned in 1600x1200 design units.
+  const sf = new StrokeFont(A.exe);
+  const D = (x, y, s, c, size = 0, xmax = 1599) => sf.textIn(video, x, y, size, s, c, xmax);
+  const toDX = (x) => Math.round(x * 1600 / 1023), toDY = (y) => Math.round(y * 1200 / 767);
   const L = A.roll.lines;
   let screen = 'slots', game = null, cr = null, slot = -1, erasing = false, notice = '';
   const store = new SaveStore();
@@ -75,16 +89,30 @@ export async function boot(canvas, status, filesOverride) {
 
   function card(showChoices) {
     const race = A.tables.races[cr.race], p = cr.profile;
-    D(0, 0, 'RACE:', 5); D(330, 0, race.name, 5);
-    D(p.sex ? 750 : 900, 0, p.sex ? 'SEX: FEMALE' : 'SEX: MALE', 15);
-    STAT_LABELS.forEach((l, i) => { D(0, 100 + i * 60, l, 6); D(530, 100 + i * 60, String(p.stats[i]), 6); });
+    D(0, 0, 'RACE:' + race.name, 5, 2);
+    D(p.sex ? 750 : 900, 0, p.sex ? 'SEX: FEMALE' : 'SEX: MALE', 15, 2);
+    STAT_LABELS.forEach((l, i) => { D(0, 100 + i * 60, l, 6, 1); D(530, 100 + i * 60, String(p.stats[i]), 6, 1); });
     [['HEIGHT:', p.height, 'INCHES'], ['WEIGHT:', p.weight, 'POUNDS'], ['AGE:', p.age, 'YEARS']].forEach(([a, v, u], i) => {
-      D(750, 100 + i * 70, a, 8); D(990, 100 + i * 70, String(v), 8); D(1160, 100 + i * 70, u, 8);
+      D(750, 100 + i * 70, a, 8, 1); D(1080, 100 + i * 70, String(v), 8, 1); D(1245, 100 + i * 70, u, 8, 1);
     });
     if (showChoices) {
-      D(190, 700, 'Y) KEEP THIS CHARACTER', 4); D(190, 770, 'N) ROLL AGAIN', 4);
-      D(190, 840, 'D) DESIGN YOUR OWN', 4); D(190, 1100, 'PLEASE SELECT ONE OF THE ABOVE', 4);
+      D(190, 700, 'Y) KEEP THIS CHARACTER', 4, 1); D(190, 770, 'N) ROLL AGAIN', 4, 1);
+      D(190, 840, 'D) DESIGN YOUR OWN', 4, 1); D(190, 1100, 'PLEASE SELECT ONE OF THE ABOVE', 4, 1);
     }
+  }
+
+  // An engaged monster is labelled in its view: level at the top left, hit
+  // points on a grey bar, experience value along the bottom.
+  function monsterLabel() {
+    const a = game.adjacent?.();
+    if (!a) return;
+    const [X1, Y1, X2, Y2] = designRect(game.viewMode, a.dir), w = X2 - X1;
+    const hx = X1 + Math.trunc(w * 0.51);
+    D(X1 + 2, Y1 + 6, (a.m.level < 10 ? 'LEVEL:' : 'LEV:') + a.m.level, 15, 0, hx);
+    video.fill(SX(hx), SY(Y1 + 4), SX(X2 - 39) - SX(hx), SY(Y1 + 44) - SY(Y1 + 4), 14);
+    D(hx, Y1 + 4, 'HP:' + Math.max(0, a.m.hp), 15, 0, X2 - 39);
+    const xv = monsterXp(a.m, A.bestiary.types[a.m.type]);
+    D(X1 + 1, Y2 - 43, 'EXP. VALUE: ' + xv, 15, 0, X2);
   }
 
   function drawExplore() {
@@ -93,21 +121,26 @@ export async function boot(canvas, status, filesOverride) {
     renderer.views(game);
     renderer.minimap(game);
     if (ui) { /* pane drawn last */ }
-    const x = SX(0x48c), step = 18;
-    const M = (xx, yy, s, c) => video.text(xx, yy, s, c, 1, 1, 12, 17);
-    [['ARROWS', 'MOVE'], ['F', 'FIGHT'], ['C', 'CAST SPELL'], ['I', 'USE ITEM'], ['T', 'WAIT'], ['U', 'UP OR ENTER'], ['D', 'DOWN'], ['Z', 'ZOOM VIEWS'], ['W', 'WEAPONS'], ['A', 'ARMOR'], ['M', 'MONEY'], ['P', 'POCKETS'], ['K', 'TRAP DOOR'], ['S', 'SAVE'], ['Q', 'SAVE AND QUIT']]
-      .forEach(([k, t], i) => { M(x, i * step, k, 4); M(x + video.textWidth('ARROWS') + 12, i * step, t, 8); });
-    let y = 4;
-    for (const line of game.messages) { T(4, y, line, 4); y += SY(38); }
-    const p = game.player, barY = H - SY(53) * 3, rx = SX(0x48a) + 7, ls = SY(53);
-    T(0, barY, `L:${p.level}  X:${game.x}  Y:${game.y}  F:${game.floor}`, 6);
-    T(0, barY + ls, `SPELL POINTS: ${Math.round(p.sp)} OF ${Math.round(p.spMax)}`, 6);
-    T(0, barY + ls * 2, `HEALTH POINTS: ${p.hp} OF ${p.hpMax}`, 6);
-    T(rx, barY, `STR: ${p.str}  CON: ${p.con}`, C.STATUS_CYAN);
-    T(rx, barY + ls, `INT: ${p.int}  DEX: ${p.agi}`, C.STATUS_CYAN);
-    T(rx, barY + ls * 2, `WIZ: ${p.wis}  LUCK: ${p.luck}`, C.STATUS_CYAN);
+    // Command legend: each row is one 19-column string box-fitted across
+    // x 0x48C..0x63F; hotkey letters are redrawn in yellow on top.
+    LEGEND.forEach(([green, yellow], i) => {
+      const y = LEGEND_Y[i];
+      sf.fit(video, 0x48c, y, 0x63f, 0, green, 8);
+      sf.fit(video, 0x48c, y, 0x63f, 0, yellow, 4);
+    });
+    game.messages.forEach((line, i) => D(0, i * 40, line, 15, 0, 0x2d0));
+    const p = game.player;
+    const xp = Math.trunc(p.xp ?? p.exp ?? 0);
+    if (p.level > 40) { D(0, 0x41a, `L:${p.level}`, 6); D(0x96, 0x41a, `X:${xp}`, 6); }
+    else { D(0, 0x41a, `LEVEL: ${p.level}`, 6); D(0x118, 0x41a, `EXP: ${xp}`, 6); }
+    D(0, 0x44c, `SPELL POINTS: ${Math.round(p.sp)} OF ${Math.round(p.spMax)}`, 6, 0, 0x2d0);
+    D(0, 0x47e, `HEALTH POINTS: ${p.hp} OF ${p.hpMax}`, 6, 0, 0x2d0);
+    [[0x49c, 0x41a, 'STR: ', p.str], [0x49c, 0x44c, 'INT: ', p.int], [0x49c, 0x47e, 'WIZ: ', p.wis],
+      [0x578, 0x41a, 'CON: ', p.con], [0x578, 0x44c, 'DEX: ', p.agi], [0x578, 0x47e, 'LUCK:', p.luck]]
+      .forEach(([x, y, l, v]) => D(x, y, l + v, C.STATUS_CYAN));
     const pr = game.prompt();
-    if (pr) video.text(SX(0x2d8), SY(0x487) + 1, pr, C.PROMPT_ORANGE, 13, 12, 12, 17);
+    if (pr) sf.fit(video, 0x2da, 0x48d, 0x47e, 0, pr, C.PROMPT_ORANGE);
+    monsterLabel();
     drawUi();
   }
 
@@ -119,7 +152,7 @@ export async function boot(canvas, status, filesOverride) {
       video.palette = buildPalette(0);
       video.clear(0);
       if (screen === 'slots') {
-        D(0, 0, "MORAFF'S WORLD", 4);
+        D(0, 0, "MORAFF'S WORLD", 4, 2);
         D(0, 80, erasing ? 'ERASE WHICH SLOT? (0-9, ESC CANCELS)' : 'SELECT A SAVE SLOT (0-9):', erasing ? 6 : 3);
         store.list().forEach((sv, i) => {
           const y = 180 + i * 80;
@@ -136,10 +169,10 @@ export async function boot(canvas, status, filesOverride) {
         else if (notice) D(0, 1080, notice, 6);
       } else if (screen === 'intro') {
         const ys = [0, 120, 220, 320, 420, 520, 620, 720, 820, 920, 1020, 1150], cs = [3, 5, 5, 5, 5, 5, 5, 5, 8, 8, 8, 4];
-        ys.forEach((y, i) => D(0, y, L[i] ?? '', cs[i]));
+        ys.forEach((y, i) => D(0, y, L[i] ?? '', cs[i], i === 0 ? 2 : 0));
       } else if (screen === 'race') {
         const ys = [0, 100, 150, 220, 320, 420, 520, 620, 720, 820, 920, 1020], cs = [3, 4, 4, 5, 8, 8, 8, 8, 8, 8, 8, 8];
-        ys.forEach((y, i) => D(0, y, L[12 + i] ?? '', cs[i]));
+        ys.forEach((y, i) => D(0, y, L[12 + i] ?? '', cs[i], i === 0 ? 2 : 0));
       } else if (screen === 'card') card(true);
       else if (screen === 'design') {
         card(false);
@@ -148,46 +181,57 @@ export async function boot(canvas, status, filesOverride) {
         D(0, 870, 'ESC CANCELS DESIGN', 4);
       } else if (screen === 'name') {
         card(false);
-        D(0, 700, 'PLEASE TYPE YOUR NAME:', 7);
-        D(0, 830, cr.name + (Date.now() % 800 < 400 ? '-' : ''), 4);
+        D(0, 700, 'PLEASE TYPE YOUR NAME:', 7, 1);
+        D(0, 830, cr.name + (Date.now() % 800 < 400 ? '-' : ''), 4, 1);
       } else if (screen === 'class') {
         const xs = [0, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 90, 0, 90];
         const ys = [480, 550, 590, 640, 680, 730, 770, 820, 860, 910, 950, 1000, 1040, 1080, 1125, 1165];
         const cs = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 7, 7, 7, 2, 2];
-        D(700, 310, 'NAME: ' + cr.name, 8);
-        for (let i = 0; i < 16; i++) {
-          const [a, b, c, d] = i === 0 ? [1, 1, 1, 1] : [3, 4, 5, 8];
-          video.text(SX(xs[i]), SY(ys[i]), L[24 + i] ?? '', cs[i], a, b, c, d);
-        }
+        D(700, 310, 'NAME: ' + cr.name, 8, 1);
+        for (let i = 0; i < 16; i++) D(xs[i], ys[i], L[24 + i] ?? '', cs[i], i === 0 ? 1 : 0);
       } else if (screen === 'summary') {
         const p = cr.character;
         card(false);
-        D(700, 310, 'NAME: ' + p.name, 8);
-        D(700, 380, 'CLASS: ' + (A.roll.classes[p.cls] ?? String(p.cls + 1)), 8);
+        D(700, 310, 'NAME: ' + p.name, 8, 1);
+        D(700, 380, 'CLASS: ' + (A.roll.classes[p.cls] ?? String(p.cls + 1)), 8, 1);
         D(0, 460, `SPELL POINTS: ${p.spMax}    HEALTH POINTS: ${p.hpMax}`, 4);
         D(0, 600, 'HIT ANY KEY TO ENTER THE DUNGEON TOWN', 15);
       }
     }
+    present();
+  }
+
+  // Entries 64..255 rotate continuously, as WORLD does while it waits for
+  // input; only the palette lookup is redone, not the scene.
+  let base = null, shown = -1;
+  function present() {
+    if (base !== video.palette) { base = video.palette; shown = -1; }
+    const step = Math.floor(performance.now() * CYCLE_HZ / 1000);
+    if (step === shown) return;
+    shown = step;
+    const saved = video.palette;
+    video.palette = cyclePalette(base, step);
     video.toRGBA(img.data);
+    video.palette = saved;
     ctx2d.putImageData(img, 0, 0);
   }
 
   // ---- modal panes drawn in the upper-left message area ----
   let ui = null;
   const PANE_W = SX(0x2d3), PANE_H = SY(0x1ae), ROW = 22;
-  const P = (x, y, str, c) => video.text(x, y, str, c, 1, 1, 12, 17);
+  const P = (x, y, str, c, xmax = PANE_W - 4) => D(toDX(x), toDY(y), str, c, 0, toDX(xmax));
   const HOTKEYS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234';
   function drawUi() {
     if (!ui) return;
     if (ui.kind === 'grid') {
       video.fill(0, 0, W, PANE_H, 0);
-      P(4, 2, ui.title, 4);
+      P(4, 2, ui.title, 4, W - 4);
       const colW = Math.trunc(W / 3);
       ui.entries.forEach((en, i) => {
         const col = Math.trunc(i / 10), row = i % 10;
-        video.text(4 + col * colW, 26 + row * 23, `${HOTKEYS[i]}) ${en.text}`.slice(0, 30), en.ok ? (en.color ?? 8) : 13, 13, 16, 12, 17);
+        P(4 + col * colW, 26 + row * 23, `${HOTKEYS[i]}) ${en.text}`, en.ok ? (en.color ?? 8) : 13, (col + 1) * colW - 8);
       });
-      P(4, PANE_H - 22, ui.foot ?? 'PICK A LETTER, ESC CANCELS', 15);
+      P(4, PANE_H - 22, ui.foot ?? 'PICK A LETTER, ESC CANCELS', 15, W - 4);
       return;
     }
     video.fill(0, 0, PANE_W, PANE_H, 0);
@@ -432,7 +476,7 @@ export async function boot(canvas, status, filesOverride) {
   }
 
   function startGame() {
-    game = new Game({ dung: A.dung }, 1, { ...ctx(), player: cr.character, start: { x: 0x38, y: 0x3c } });
+    game = new Game({ dung: A.dung }, 0, { ...ctx(), player: cr.character, start: { x: 0x38, y: 0x3c } });
     screen = 'explore';
     saveNow();
     game.say('YOUR ADVENTURE BEGINS.', `SAVED TO SLOT ${slot}. S SAVES, Q QUITS.`);
@@ -525,7 +569,8 @@ export async function boot(canvas, status, filesOverride) {
     }
     draw();
   });
-  setInterval(() => { if (game) game.blink = !game.blink; if (screen === 'explore' || screen === 'name') draw(); }, 400);
+  setInterval(() => { if (screen === 'name') draw(); }, 400);
+  (function tick() { present(); requestAnimationFrame(tick); })();
   draw();
   return mw;
 }

@@ -56,10 +56,12 @@ export function takeStones(p, pile, first) {
  * orbs, items) are applied now; returns a list of events for the UI, some of
  * which ask for a choice ({type:'armor'} and {type:'stones'}).
  */
+export const monsterXp = (mon, type) => Math.max(1, mon.level * type.hpF + type.atk + type.def);
+
 export function rollTreasure(rng, p, mon, type, depth, armorTable) {
   upgradeInventory(p);
   const ev = [];
-  const xp = Math.max(1, mon.level * type.hpF + type.atk + type.def);
+  const xp = monsterXp(mon, type);
   p.xp += xp; p.kills = (p.kills ?? 0) + 1;
   ev.push({ type: 'kill', xp });
 

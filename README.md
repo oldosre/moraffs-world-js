@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.6 — spells and items)
+## Status (v0.7 — original renderer)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -82,6 +82,20 @@ Keys: arrows / keypad move, `F` fight, `C` cast, `I` use item, `T` wait,
 `U` up / enter, `D` down, `W` weapons, `A` armour, `M` money, `P` pockets,
 `K` trap door, `Z` zoom, `S` save, `Q` save and quit.
 
+v0.7 replaces the view, map and text drawing with transcriptions of WORLD's
+own 1024x768x256 code, checked pixel for pixel against the original running
+in DOSBox: the recursive wall tracer and its texture column blitter (WALL.PIC
+mapped as the original does, twice across a stone face, once for a door),
+the dithered floor and ceiling tiles that shift as you move, an eye height
+taken from the character's height, sprite placement and scaling for
+monsters and ladders (including the large adjacent monster with its level,
+hit point and experience labels), the map window (walls, door marks, corner
+dots, ladder and trap door marks, scrolling only near its edge, cells marked
+as the views draw them, kept per floor), the palette with its original quirks
+and the 64..255 colour cycling, and the vector stroke font read from the EXE.
+New characters now start in dungeon 0, as in the original. Not drawn: the
+original's mouse pointer and view hover frame.
+
 Not yet: monster specials (breath, poison, disease, drain) and monster
 spells, spell help pages, carrying weight (feather, fast move and
 invisibility are recorded but have no effect yet), quest dragons,
@@ -111,7 +125,9 @@ src/engine/equipment.js  class restrictions, save upgrades
 src/engine/town.js       store, temple, bank, inn rules
 src/engine/loot.js       post-kill treasure stages
 src/engine/spells.js     spellbooks, spell effects, effect timers
-src/engine/render.js four-way views, sprites, map
+src/engine/scene.js  one view: walls, floor/ceiling, sprites (WORLD's renderer)
+src/engine/strokefont.js  WORLD's vector text
+src/engine/render.js four-way layout and map window
 src/engine/video.js  1024x768 indexed framebuffer, text
 src/main.js          browser bootstrap and input
 ```

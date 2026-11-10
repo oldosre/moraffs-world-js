@@ -188,24 +188,20 @@ export class Game {
       : d === 2 ? D.edge(x, y, 0, f) : D.edge(x + 1, y, 0, f);
   }
 
-  reveal() {
-    this.mark(this.x, this.y);
-    for (let d = 0; d < 4; d++) {
-      let x = this.x, y = this.y;
-      for (let depth = 0; depth < 7; depth++) {
-        if (depth > 0) {
-          for (const s of [LEFT[d], RIGHT[d]])
-            if (this.edgeDir(x, y, s) === 3) this.mark(x + DX[s], y + DY[s]);
-        }
-        if (this.edgeDir(x, y, d) !== 3) break;
-        x += DX[d]; y += DY[d];
-        if (x < 0 || x >= MAP_W || y < 0 || y >= MAP_H) break;
-        this.mark(x, y);
-      }
-    }
+  // Map memory: one seen-bitmap per floor.  Cells are marked by the view
+  // renderer as it draws them (as WORLD's object pass does), plus the cell
+  // the player stands in.
+  reveal() { this.mark(this.x, this.y); }
+
+  useFloorMap() {
+    if (!this.maps) this.maps = new Map();
+    if (!this.maps.has(this.floor)) this.maps.set(this.floor, new Uint8Array(MAP_W * MAP_H));
+    this.visited = this.maps.get(this.floor);
+    this.maps.delete(this.floor); this.maps.set(this.floor, this.visited);   // most recent last
+    while (this.maps.size > 60) this.maps.delete(this.maps.keys().next().value);
   }
 
-  resetView() { this.visited.fill(0); this.reveal(); }
+  resetView() { this.useFloorMap(); this.mapOrigin = null; this.reveal(); }
 
   /** Start on floor 0 at the wilderness exit nearest the map centre. */
   enterAtExit() {
