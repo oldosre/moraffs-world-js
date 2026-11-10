@@ -206,3 +206,47 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   });
   console.log(`${n} town tests passed`);
 }
+
+// ---- loot ----
+{
+  const { rollTreasure, takeStones, pileValue, upgradeInventory } = await import('../src/engine/loot.js');
+  let n = 0; const t4 = (name, fn) => { fn(); n++; console.log('ok -', name); };
+  const races = readRaces(exe), armor = readArmor(exe);
+  const mk = (cls, seed) => { const r = new Rng(seed); return makeCharacter(r, { name: 'L', raceIndex: 0, race: races[0], classIndex: cls, profile: rollProfile(r, races[0]) }); };
+  t4('drain field: undead and quest dragons drain, ordinary monsters do not', () => {
+    assert.equal(best.types[0].drain, 0);
+    assert.ok(best.types.slice(26, 36).every((t) => t.drain > 0));
+    assert.deepEqual(best.types.slice(108, 112).map((t) => t.drain), [1, 2, 3, 4]);
+  });
+  t4('treasure is deterministic for a given random state', () => {
+    const a = mk(4, 1), b = mk(4, 1);
+    const ea = rollTreasure(new Rng(99), a, { level: 30 }, best.types[30], 30, armor);
+    const eb = rollTreasure(new Rng(99), b, { level: 30 }, best.types[30], 30, armor);
+    assert.deepEqual(ea, eb); assert.deepEqual(a, b);
+  });
+  t4('over many kills every stage appears and money accumulates', () => {
+    const p = mk(4, 2), rng = new Rng(5), seen = new Set();
+    for (let i = 0; i < 4000; i++) {
+      p.hp = 1; p.sp = 0;
+      for (const ev of rollTreasure(rng, p, { level: 40 }, best.types[30], 40, armor)) {
+        seen.add(ev.type);
+        if (ev.type === 'stones') { takeStones(p, ev.pile, 0); assert.equal(ev.value, pileValue(ev.pile)); }
+      }
+    }
+    for (const k of ['kill', 'pill', 'key', 'armor', 'stones', 'cup', 'orb', 'item', 'spellItem']) assert.ok(seen.has(k), k);
+    assert.equal(p.keys[4], 1); assert.ok(p.stones.copper > 0);
+  });
+  t4('monks get no armour, cups or items; fighters get only spell papers', () => {
+    const m = mk(2, 3), f = mk(0, 4), rng = new Rng(8);
+    for (let i = 0; i < 3000; i++) {
+      m.hp = 1; f.hp = 1;
+      for (const e of rollTreasure(rng, m, { level: 20 }, best.types[0], 20, armor)) assert.ok(!['armor', 'cup', 'item', 'book', 'spellItem'].includes(e.type));
+      for (const e of rollTreasure(rng, f, { level: 20 }, best.types[0], 20, armor)) if (e.type === 'spellItem') assert.equal(e.kind, 'SPELL PAPER');
+    }
+  });
+  t4('older characters gain empty inventories', () => {
+    const p = upgradeInventory({ name: 'OLD' });
+    assert.equal(p.keys.length, 18); assert.equal(p.scrolls[3].length, 45); assert.equal(p.items.healPotion, 0);
+  });
+  console.log(`${n} loot tests passed`);
+}

@@ -13,6 +13,7 @@ import { rollProfile, makeCharacter, STAT_KEYS } from './engine/character.js';
 import { SaveStore, serialize, restore, SLOTS } from './engine/save.js';
 import { weaponAllowed, armorAllowed } from './engine/equipment.js';
 import * as Town from './engine/town.js';
+import { takeStones, STONES, PILLS, ITEM_NAMES, SPELL_FAMILY } from './engine/loot.js';
 
 const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC', 'WALL.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
@@ -66,7 +67,8 @@ export async function boot(canvas, status, filesOverride) {
     catch (err) { game.say('SAVE FAILED:', String(err.message ?? err).toUpperCase().slice(0, 40)); return false; }
   }
   const mw = (window.mw = { A, rng, store, get game() { return game; }, get screen() { return screen; }, cr: () => cr,
-    get slot() { return slot; }, saveNow, refresh: () => draw() });
+    get slot() { return slot; }, saveNow, refresh: () => draw(),
+    uiState: () => (ui ? { kind: ui.kind, first: ui.head?.[0]?.[0] ?? '' } : null) });
 
   function card(showChoices) {
     const race = A.tables.races[cr.race], p = cr.profile;
@@ -88,9 +90,9 @@ export async function boot(canvas, status, filesOverride) {
     renderer.views(game);
     renderer.minimap(game);
     if (ui) { /* pane drawn last */ }
-    const x = SX(0x48c), step = SY(35);
+    const x = SX(0x48c), step = 21;
     const M = (xx, yy, s, c) => video.text(xx, yy, s, c, 1, 1, 12, 17);
-    [['ARROWS', 'MOVE'], ['F', 'FIGHT'], ['T', 'WAIT'], ['U', 'UP OR ENTER'], ['D', 'DOWN'], ['Z', 'ZOOM VIEWS'], ['W', 'WEAPONS'], ['A', 'ARMOR'], ['S', 'SAVE'], ['Q', 'SAVE AND QUIT']]
+    [['ARROWS', 'MOVE'], ['F', 'FIGHT'], ['T', 'WAIT'], ['U', 'UP OR ENTER'], ['D', 'DOWN'], ['Z', 'ZOOM VIEWS'], ['W', 'WEAPONS'], ['A', 'ARMOR'], ['M', 'MONEY'], ['P', 'POCKETS'], ['K', 'TRAP DOOR'], ['S', 'SAVE'], ['Q', 'SAVE AND QUIT']]
       .forEach(([k, t], i) => { M(x, i * step, k, 4); M(x + video.textWidth('ARROWS') + 12, i * step, t, 8); });
     let y = 4;
     for (const line of game.messages) { T(4, y, line, 4); y += SY(38); }
@@ -274,6 +276,52 @@ export async function boot(canvas, status, filesOverride) {
   function exitTop() { message(['THE WILDERNESS IS NOT', 'AVAILABLE IN THIS BUILD YET.']); }
   const LOCATIONS = [null, shop, temple, bank, inn, exitTop];
 
+  // ---- treasure after a kill ----
+  function showLoot(events, done) {
+    const p = game.player;
+    const next = () => { if (events.length) showLoot(events, done); else { saveNow(); done?.(); } };
+    const ev = events.shift();
+    if (!ev) return next();
+    switch (ev.type) {
+      case 'kill': return message(['YOU KILLED IT!', `YOU GAIN ${ev.xp} EXPERIENCE POINTS.`], next);
+      case 'pill': return message([`YOU FOUND A${ev.color === 'ORANGE' ? 'N' : ''} ${ev.color} PILL.`, 'PILLS CAN BE TAKEN ONCE', 'ITEM USE ARRIVES.'], next);
+      case 'key': return message(['YOU FOUND A KEY!', `IT IS LABELED ${ev.label}.`, `IT OPENS TRAP DOORS MARKED ${ev.label}.`], next);
+      case 'armor': return menu([[`YOU FIND ${ev.name} ARMOR.`, 14]], [{ text: 'TAKE IT' }, { text: 'LEAVE IT' }], (n) => {
+        if (n === 0) { p.armors[ev.armor] = Math.min(255, p.armors[ev.armor] + 1); }
+        ui = null; next();
+      }, { onLeave: next, foot: 'CHOOSE 1 OR 2' });
+      case 'stones': return menu([[`YOU FIND STONES WORTH ${ev.value} JP.`, 14], [`ABOUT ${ev.weight} POUNDS, MOSTLY ${ev.mostly}.`, 7]],
+        [{ text: 'TAKE ALL' }, { text: 'IVORY AND BETTER' }, { text: 'GOLD AND BETTER' }, { text: 'PLATINUM AND JEWEL' }, { text: 'JEWEL ONLY' }, { text: 'LEAVE THEM' }],
+        (n) => { takeStones(p, ev.pile, [0, 2, 3, 4, 5, 6][n]); ui = null; next(); }, { onLeave: next });
+      case 'cup': return message(['YOU FOUND A CUP OF HEALTH.', `YOU DRINK IT AND GAIN ${ev.gain} HP.`], next);
+      case 'orb': return message(['YOU FOUND AN ORB OF THOUGHT.', 'YOU GAIN A SPELL POINT.'], next);
+      case 'item': return message(ev.nothing ? ['YOU FIND...', 'NOTHING!'] : ev.duplicate ? ['YOU FIND...', `ANOTHER ${ev.name}.`, 'ONE IS ENOUGH; YOU LEAVE IT.'] : ['YOU FIND...', `A ${ev.name}!`, "HIT 'P' TO SEE YOUR POCKETS."], next);
+      case 'book': return message(['YOU FIND...', `A BOOK OF ${ev.stat}!`, `YOUR ${ev.stat} RISES BY ONE.`], next);
+      case 'spellItem': return message([`YOU FOUND A ${ev.kind}!`, `${SPELL_FAMILY[ev.family]} SPELL ${ev.spell + 1}, LEVEL ${Math.trunc(ev.spell / 3) + 1}${ev.charges ? `, ${ev.charges} CHARGES` : ''}.`, 'ADDED TO YOUR POCKETS.'], next);
+      default: return next();
+    }
+  }
+
+  function moneyView() {
+    const p = game.player, s = p.stones;
+    message(['YOUR FINANCIAL STATEMENT:', ...STONES.map((k) => `${k.toUpperCase()} STONES: ${s[k]}`),
+      `JEWELS IN POCKET: ${p.jewels}`, `JEWELS IN BANK: ${p.bank}`]);
+    ui.head[0][1] = 4;
+  }
+
+  function pockets() {
+    const p = game.player, lines = ['YOUR POCKETS:'];
+    for (const [k, name] of Object.entries(ITEM_NAMES)) if (p.items[k]) lines.push(`${name}${p.items[k] > 1 ? ' X' + p.items[k] : ''}`);
+    p.pills.forEach((n, i) => { if (n) lines.push(`${PILLS[i]} PILL${n > 1 ? 'S X' + n : ''}`); });
+    const count = (g) => g.reduce((a, r) => a + r.filter(Boolean).length, 0);
+    const sc = count(p.scrolls), wa = count(p.wands), pa = count(p.papers);
+    if (sc || wa || pa) lines.push(`SCROLLS ${sc}  WANDS ${wa}  PAPERS ${pa}`);
+    const keys = p.keys.map((v, i) => (v ? i * 10 : 0)).filter(Boolean);
+    if (keys.length) lines.push(`KEYS: ${keys.join(' ')}`);
+    if (lines.length === 1) lines.push('NOTHING YET.');
+    message(lines.slice(0, 10));
+  }
+
   function onDeath() {
     if (game.raiseDead()) {
       message(['YOU HAVE DIED!', 'YOUR RAISE CONTRACT SAVES YOU.', 'YOU LOSE ONE CONSTITUTION.']);
@@ -354,7 +402,14 @@ export async function boot(canvas, status, filesOverride) {
       case 'explore':
         if (ui) { uiKey(k); break; }
         if (e.code in moves) game.step(moves[e.code]);
-        else if (k === 'F') game.fight();
+        else if (k === 'F') { game.fight(); if (game.loot) { const ev = game.loot; game.loot = null; showLoot(ev); } }
+        else if (k === 'M') moneyView();
+        else if (k === 'P') pockets();
+        else if (k === 'K') {
+          const r = game.trapDoor();
+          if (r === 'used') { game.say('THE TRAP DOOR DROPS YOU!', `YOU LAND ON FLOOR ${game.floor}.`); saveNow(); }
+          else game.say(r === 'locked' ? 'YOU NEED THE MATCHING KEY.' : 'THERE IS NO TRAP DOOR HERE.');
+        }
         else if (k === 'T') game.wait();
         else if (k === 'U') { const shop = game.up(); if (shop) LOCATIONS[shop](); }
         else if (k === 'W' || k === 'A') equipMenu(k);

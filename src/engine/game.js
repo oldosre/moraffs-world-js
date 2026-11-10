@@ -1,7 +1,8 @@
 // Exploration state and rules (movement, doors, ladders, pits).
 import { Dungeon, MAP_W, MAP_H, RULES } from './dungeon.js';
 import { generateFloor, advanceMonsters } from './monsters.js';
-import { playerAttack, monsterAttack, killExperience } from './combat.js';
+import { playerAttack, monsterAttack } from './combat.js';
+import { rollTreasure } from './loot.js';
 
 const DX = [0, 0, -1, 1], DY = [-1, 1, 0, 0];
 const LEFT = [2, 3, 1, 0], RIGHT = [3, 2, 0, 1];
@@ -71,10 +72,9 @@ export class Game {
     if (dmg <= 0) lines.push('YOU MISS.');
     else { a.m.hp -= dmg; lines.push(`YOU HIT FOR ${dmg}.`); }
     if (a.m.hp <= 0) {
-      const xp = killExperience(a.m, t);
-      p.xp += xp; p.kills++;
       this.monsters.splice(this.monsters.indexOf(a.m), 1);
-      lines.push(`THE ${t.name} IS DEAD!`, `YOU GAIN ${xp} EXPERIENCE.`);
+      this.loot = rollTreasure(this.rng, p, a.m, t, this.floor, this.tables.armor);
+      lines.push(`THE ${t.name} IS DEAD!`);
     } else this.counter(a, lines);
     this.messages = lines;
   }
@@ -219,6 +219,17 @@ export class Game {
     else this.say('NO LADDER DOWN HERE.');
   }
 
+  /** Use a trap door here if the matching key is held. */
+  trapDoor() {
+    const t = this.dungeon.trapdoorFloor(this.x, this.y, this.floor);
+    if (t < 0 || this.floor === 0) return 'none';
+    const k = Math.trunc(t / 10);
+    if (!this.player.keys?.[k]) return 'locked';
+    this.changeFloor(t);
+    this.relocate();
+    return 'used';
+  }
+
   /** Death: honour a raise contract if one is held. Returns true if raised. */
   raiseDead() {
     const p = this.player, r = p.raise;
@@ -242,7 +253,7 @@ export class Game {
     if (l < 0) return "'U' TO GO UP";
     if (l > 0) return "'D' TO GO DOWN";
     const t = D.trapdoorFloor(this.x, this.y, f);
-    if (t >= 0 && f > 0) return `TRAP DOOR NEEDS KEY ${t}`;
+    if (t >= 0 && f > 0) return this.player?.keys?.[Math.trunc(t / 10)] ? "'K' TO USE TRAP DOOR" : `TRAP DOOR NEEDS KEY ${t}`;
     return '';
   }
 }

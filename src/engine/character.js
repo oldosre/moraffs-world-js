@@ -40,6 +40,11 @@ export function makeCharacter(rng, { name, raceIndex, race, classIndex, profile 
     poisoned: 0, diseased: 0, ageHours: 0,
     raise: { floor: 0, x: 0x38, y: 0x3c },   // new characters start with a contract
     combatBonus: 0, kills: 0,
+    pills: [0, 0, 0, 0, 0, 0], keys: new Array(18).fill(0),
+    items: { grenade: 0, teleportStone: 0, seeingStone: 0, slosher: 0, healPotion: 0, regenRing: 0 },
+    scrolls: Array.from({ length: 4 }, () => new Array(45).fill(0)),
+    wands: Array.from({ length: 4 }, () => new Array(45).fill(0)),
+    papers: Array.from({ length: 4 }, () => new Array(45).fill(0)),
   };
   c.sp = c.spMax;
   return c;

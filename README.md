@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.4 — equipment and town)
+## Status (v0.5 — loot)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -56,11 +56,21 @@ characters start with a raise contract; dying with one brings you back at
 its location with one less constitution, dying without one ends the
 character and clears its slot. The wilderness exit is a placeholder.
 
-Keys: arrows / keypad move, `F` fight, `T` wait, `U` up / enter, `D` down,
-`W` weapons, `A` armour, `Z` zoom, `S` save, `Q` save and quit.
+v0.5 adds treasure after every kill, rolled in WORLD's original stage order
+and odds: experience, coloured pills from level-draining monsters (drain
+amount read from WORLD.EXE), trap-door keys on floors 10-170, armour offers,
+stone piles with the original sorting choices, health cups, spell orbs,
+miscellaneous magic items and stat books, and scrolls, wands and spell
+papers. `M` shows money, `P` lists pockets, `K` uses a trap door when you
+hold its key. Pills, potions, scrolls and wands are stored now and become
+usable with the item/spell step.
 
-Not yet: monster specials (breath, poison, disease, drain) and spells, loot
-(jewels, stones, items), spells, item use, weight effects, quest dragons,
+Keys: arrows / keypad move, `F` fight, `T` wait, `U` up / enter, `D` down,
+`W` weapons, `A` armour, `M` money, `P` pockets, `K` trap door, `Z` zoom,
+`S` save, `Q` save and quit.
+
+Not yet: monster specials (breath, poison, disease, drain) and spells, player
+spells and item use (spell names), carrying weight, quest dragons,
 wilderness (WORLDMAP.BIN).
 
 Values come from the original EXE, so a few differ from the native port,
@@ -85,6 +95,7 @@ src/engine/rng.js        Borland rand() stream
 src/engine/save.js       save slots, export/import, validation
 src/engine/equipment.js  class restrictions, save upgrades
 src/engine/town.js       store, temple, bank, inn rules
+src/engine/loot.js       post-kill treasure stages
 src/engine/render.js four-way views, sprites, map
 src/engine/video.js  1024x768 indexed framebuffer, text
 src/main.js          browser bootstrap and input

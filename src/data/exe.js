@@ -67,7 +67,7 @@ export function readArmor(exe, count = 7) {
 /**
  * Monster records at DS:0237, 35 bytes each (112 records).
  * Offsets: +0 name ptr, +2 defence, +4 damage, +6 min floor, +8 max floor,
- * +15 family/quest step, +16 spell immunity, +17 HP factor, +18 attack,
+ * +13 level-drain amount, +15 family/quest step, +16 spell immunity, +17 HP factor, +18 attack,
  * +19/+20 saving values, +22 defence modifier, +23 agility,
  * +33 replacement colour for colour 17, +34 picture slot.
  */
@@ -76,7 +76,7 @@ export function readMonsters(exe, count = 112) {
   for (let i = 0; i < count; i++) {
     const o = 0x237 + i * 35;
     out.push({ index: i, name: exe.cstr(exe.u16(o)), def: exe.u16(o + 2), dmg: exe.u16(o + 4),
-      minL: exe.u16(o + 6), maxL: exe.u16(o + 8), family: exe.u8(o + 15), imm: exe.u8(o + 16),
+      minL: exe.u16(o + 6), maxL: exe.u16(o + 8), drain: exe.u8(o + 13), family: exe.u8(o + 15), imm: exe.u8(o + 16),
       hpF: exe.u8(o + 17), atk: exe.u8(o + 18), saveA: exe.u8(o + 19), saveB: exe.u8(o + 20),
       defMod: exe.u8(o + 22), agi: exe.u8(o + 23), color: exe.u8(o + 33), picSlot: exe.u8(o + 34),
       raw: exe.bytes(o, 35) });
