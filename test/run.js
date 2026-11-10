@@ -121,3 +121,37 @@ t('combat rolls are non-negative and sometimes connect', () => {
   assert.ok(hits > 50 && taken > 0);
 });
 console.log(`\n${passed} passed`);
+
+// ---- saves (in-memory storage stand-in) ----
+const { SaveStore, serialize, restore, validate } = await import('../src/engine/save.js');
+class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return this.m.get(k) ?? null; }
+  setItem(k, v) { this.m.set(k, String(v)); } removeItem(k) { this.m.delete(k); } }
+{
+  let n = 0; const t2 = (name, fn) => { fn(); n++; console.log('ok -', name); };
+  const files = { dung: read('DUNG.BIN') };
+  const mk = () => ({ rng: new Rng(42), bestiary: best, tables: { weapons: readWeapons(exe), armor: readArmor(exe) } });
+  const races = readRaces(exe);
+  const rr = new Rng(1);
+  const player = makeCharacter(rr, { name: 'SAVE TEST', raceIndex: 0, race: races[0], classIndex: 0, profile: rollProfile(rr, races[0]) });
+  const g = new Game(files, 1, { ...mk(), player, start: { x: 0x38, y: 0x3c } });
+  g.changeFloor(3); for (let i = 0; i < 30; i++) g.step(i % 4);
+  const state = (x) => JSON.stringify([x.floor, x.x, x.y, x.player, x.monsters, [...x.visited].join(''), x.rng.s]);
+  const store = new SaveStore(new MemStorage());
+  t2('save and restore reproduce the game exactly', () => {
+    store.write(2, serialize(g));
+    const h = restore(store.read(2), files, mk());
+    assert.equal(state(h), state(g));
+  });
+  t2('export bundle imports into an empty store', () => {
+    const other = new SaveStore(new MemStorage());
+    assert.deepEqual(other.importData(JSON.parse(JSON.stringify(store.exportAll()))), [2]);
+    assert.equal(state(restore(other.read(2), files, mk())), state(g));
+  });
+  t2('malformed saves are rejected; damaged slots are reported', () => {
+    assert.throws(() => validate({ format: 'other' }));
+    assert.throws(() => store.importData({ format: 'moraffs-world-js-save-bundle', slots: { 1: { format: 'moraffs-world-js-save', player: { name: 'X' }, floor: 999 } } }));
+    store.st.setItem('mwjs.slot.7', '{oops');
+    assert.equal(store.status(7), 'damaged'); assert.equal(store.status(2), 'ok'); assert.equal(store.status(0), 'empty');
+  });
+  console.log(`${n} save tests passed`);
+}

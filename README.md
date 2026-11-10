@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.2 — characters, monsters, melee)
+## Status (v0.3 — saves)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -38,11 +38,20 @@ WORLD.EXE; the 112-record monster table, armour and weapon tables read from
 WORLD.EXE; 145 monsters per floor with a three-floor cache; monster pursuit;
 door jamming; melee exchanges, experience and death.
 
-Keys: arrows / keypad move, `F` fight, `T` wait, `U` up, `D` down, `Z` zoom.
+v0.3 adds saving: ten slots in the browser's localStorage, chosen at start-up
+(0-9 opens or creates, `E` erases). `S` saves, `Q` saves and returns to the
+slot screen, and the game also saves after every ladder. **Export saves**
+under the screen downloads all slots as one JSON file; **Import saves**
+restores such a file (replacing those slots after a confirmation) or adds a
+single save to the first empty slot. Imports are validated before anything
+is written. Saves hold only play state, never original game data.
+
+Keys: arrows / keypad move, `F` fight, `T` wait, `U` up, `D` down, `Z` zoom,
+`S` save, `Q` save and quit.
 
 Not yet: monster specials (breath, poison, disease, drain) and spells, loot,
 items, weapons/armour menus, town services (levels are gained at the inn),
-quest dragons, saves, wilderness (WORLDMAP.BIN).
+quest dragons, wilderness (WORLDMAP.BIN).
 
 Values come from the original EXE, so a few differ from the native port,
 which rebalances some entries (e.g. Demon damage, quest-dragon saves).
@@ -63,6 +72,7 @@ src/engine/character.js  creation rolls and starting values
 src/engine/monsters.js   bestiary, placement, movement
 src/engine/combat.js     melee formulas
 src/engine/rng.js        Borland rand() stream
+src/engine/save.js       save slots, export/import, validation
 src/engine/render.js four-way views, sprites, map
 src/engine/video.js  1024x768 indexed framebuffer, text
 src/main.js          browser bootstrap and input

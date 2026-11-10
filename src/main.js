@@ -10,6 +10,7 @@ import { Game } from './engine/game.js';
 import { Rng } from './engine/rng.js';
 import { Bestiary } from './engine/monsters.js';
 import { rollProfile, makeCharacter, STAT_KEYS } from './engine/character.js';
+import { SaveStore, serialize, restore, SLOTS } from './engine/save.js';
 
 const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC', 'WALL.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
@@ -54,8 +55,16 @@ export async function boot(canvas, status, filesOverride) {
   const D = (x, y, s, c) => video.text(SX(x), SY(y), s, c);           // design-unit text
   const T = (x, y, s, c) => video.text(x, y, s, c, 7, 6, 12, 17);     // HUD text
   const L = A.roll.lines;
-  let screen = 'intro', game = null, cr = null;
-  const mw = (window.mw = { A, rng, get game() { return game; }, get screen() { return screen; }, cr: () => cr });
+  let screen = 'slots', game = null, cr = null, slot = -1, erasing = false, notice = '';
+  const store = new SaveStore();
+  const ctx = () => ({ rng, bestiary: A.bestiary, tables: A.tables });
+  function saveNow() {
+    if (!game || slot < 0) return false;
+    try { store.write(slot, serialize(game)); return true; }
+    catch (err) { game.say('SAVE FAILED:', String(err.message ?? err).toUpperCase().slice(0, 40)); return false; }
+  }
+  const mw = (window.mw = { A, rng, store, get game() { return game; }, get screen() { return screen; }, cr: () => cr,
+    get slot() { return slot; }, saveNow, refresh: () => draw() });
 
   function card(showChoices) {
     const race = A.tables.races[cr.race], p = cr.profile;
@@ -78,7 +87,7 @@ export async function boot(canvas, status, filesOverride) {
     renderer.minimap(game);
     const x = SX(0x48c), step = SY(35);
     const M = (xx, yy, s, c) => video.text(xx, yy, s, c, 1, 1, 12, 17);
-    [['ARROWS', 'MOVE'], ['F', 'FIGHT'], ['T', 'WAIT'], ['U', 'UP OR ENTER'], ['D', 'DOWN'], ['Z', 'ZOOM VIEWS']]
+    [['ARROWS', 'MOVE'], ['F', 'FIGHT'], ['T', 'WAIT'], ['U', 'UP OR ENTER'], ['D', 'DOWN'], ['Z', 'ZOOM VIEWS'], ['S', 'SAVE'], ['Q', 'SAVE AND QUIT']]
       .forEach(([k, t], i) => { M(x, i * step, k, 4); M(x + video.textWidth('ARROWS') + 12, i * step, t, 8); });
     let y = 4;
     for (const line of game.messages) { T(4, y, line, 4); y += SY(38); }
@@ -100,7 +109,23 @@ export async function boot(canvas, status, filesOverride) {
     } else {
       video.palette = buildPalette(0);
       video.clear(0);
-      if (screen === 'intro') {
+      if (screen === 'slots') {
+        D(0, 0, "MORAFF'S WORLD", 4);
+        D(0, 80, erasing ? 'ERASE WHICH SLOT? (0-9, ESC CANCELS)' : 'SELECT A SAVE SLOT (0-9):', erasing ? 6 : 3);
+        store.list().forEach((sv, i) => {
+          const y = 180 + i * 80;
+          D(0, y, `${i})`, 4);
+          if (sv) {
+            const p = sv.player;
+            D(90, y, p.name, 8);
+            D(620, y, `LEVEL ${p.level}  FLOOR ${sv.floor}  HP ${p.hp}`, 15);
+          } else if (store.status(i) === 'damaged') D(90, y, 'DAMAGED SAVE - ERASE WITH E', 6);
+          else D(90, y, 'EMPTY - NEW CHARACTER', 13);
+        });
+        D(0, 1000, 'E) ERASE A SLOT', 5);
+        if (!store.available) D(0, 1080, 'BROWSER STORAGE IS BLOCKED - SAVES WILL NOT PERSIST', 6);
+        else if (notice) D(0, 1080, notice, 6);
+      } else if (screen === 'intro') {
         const ys = [0, 120, 220, 320, 420, 520, 620, 720, 820, 920, 1020, 1150], cs = [3, 5, 5, 5, 5, 5, 5, 5, 8, 8, 8, 4];
         ys.forEach((y, i) => D(0, y, L[i] ?? '', cs[i]));
       } else if (screen === 'race') {
@@ -139,17 +164,38 @@ export async function boot(canvas, status, filesOverride) {
   }
 
   function startGame() {
-    game = new Game({ dung: A.dung }, 1, { rng, bestiary: A.bestiary, tables: A.tables,
-      player: cr.character, start: { x: 0x38, y: 0x3c } });
+    game = new Game({ dung: A.dung }, 1, { ...ctx(), player: cr.character, start: { x: 0x38, y: 0x3c } });
     screen = 'explore';
+    saveNow();
+    game.say('YOUR ADVENTURE BEGINS.', `SAVED TO SLOT ${slot}. S SAVES, Q QUITS.`);
   }
+  function openSlot(i) {
+    const sv = store.read(i);
+    slot = i;
+    if (sv) {
+      try { game = restore(sv, { dung: A.dung }, ctx()); screen = 'explore'; game.say(`WELCOME BACK, ${game.player.name}.`); }
+      catch (err) { notice = `SLOT ${i} IS DAMAGED: ${String(err.message).toUpperCase()}`; slot = -1; }
+    } else screen = 'intro';
+  }
+  mw.reloadSlots = () => { if (screen === 'slots') draw(); };
 
   const moves = { ArrowUp: 0, Numpad8: 0, ArrowDown: 1, Numpad2: 1, ArrowLeft: 2, Numpad4: 2, ArrowRight: 3, Numpad6: 3 };
   window.addEventListener('keydown', (e) => {
     const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
     if (e.code in moves || k === ' ') e.preventDefault();
     switch (screen) {
-      case 'intro': screen = 'race'; break;
+      case 'slots':
+        notice = '';
+        if (erasing) {
+          if (k >= '0' && k <= '9') store.erase(Number(k));
+          erasing = false;
+        } else if (k >= '0' && k <= '9') {
+          if (store.status(Number(k)) === 'damaged') notice = `SLOT ${k} IS DAMAGED. ERASE IT FIRST (E).`;
+          else openSlot(Number(k));
+        }
+        else if (k === 'E') erasing = true;
+        break;
+      case 'intro': if (k === 'Escape') screen = 'slots'; else screen = 'race'; break;
       case 'race':
         if (k >= '1' && k <= '8') {
           cr = { race: Number(k) - 1 };
@@ -183,7 +229,7 @@ export async function boot(canvas, status, filesOverride) {
         }
         break;
       case 'summary': startGame(); break;
-      case 'dead': screen = 'intro'; game = null; break;
+      case 'dead': screen = 'slots'; game = null; slot = -1; break;
       case 'explore':
         if (e.code in moves) game.step(moves[e.code]);
         else if (k === 'F') game.fight();
@@ -191,8 +237,11 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === 'U') game.up();
         else if (k === 'D') game.down();
         else if (k === 'Z') game.viewMode = (game.viewMode + 1) % 3;
+        else if (k === 'S') { if (saveNow()) game.say(`GAME SAVED TO SLOT ${slot}.`); }
+        else if (k === 'Q') { if (saveNow()) { game = null; slot = -1; screen = 'slots'; notice = 'GAME SAVED.'; } }
         else return;
-        if (game.dead) screen = 'dead';
+        if (game?.dead) screen = 'dead';
+        else if (game && (k === 'U' || k === 'D') && game.messages[0]?.match(/^(CLIMBED|DESCENDED)/)) saveNow();
         break;
     }
     draw();
