@@ -2,7 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { ExeImage, readWeapons } from '../src/data/exe.js';
+import { ExeImage, readWeapons, readRaces, readArmor, readMonsters, readPicSlotFlags } from '../src/data/exe.js';
+import { parseRoll } from '../src/data/roll.js';
+import { Rng } from '../src/engine/rng.js';
+import { Bestiary, generateFloor } from '../src/engine/monsters.js';
+import { rollProfile, makeCharacter } from '../src/engine/character.js';
+import { playerAttack, monsterAttack } from '../src/engine/combat.js';
 import { splitPicFile, picRuns, decodePic } from '../src/data/pic.js';
 import { Font } from '../src/data/font.js';
 import { buildPalette } from '../src/data/palette.js';
@@ -66,5 +71,53 @@ t('a full frame renders headlessly', () => {
   r.views(g); r.minimap(g);
   let nonzero = 0; for (const p of v.px) if (p) nonzero++;
   assert.ok(nonzero > 100000);
+});
+t('race table: 8 races with six stats and body sizes', () => {
+  const r = readRaces(exe);
+  assert.equal(r.length, 8);
+  for (const x of r) { assert.equal(x.stats.length, 6); assert.ok(x.height > 0 && x.weight > 0 && x.lifespan > 0); }
+});
+t('armour defence rises through the table', () => {
+  const a = readArmor(exe).map((x) => x.defense);
+  assert.equal(a[0], 0); assert.ok(a[6] > a[1]);
+});
+t('ROLL.TXT yields seven class names', () => {
+  const r = parseRoll(read('ROLL.TXT'));
+  assert.equal(r.classes.filter(Boolean).length, 7);
+});
+const best = new Bestiary(readMonsters(exe), readPicSlotFlags(exe));
+t('112 monster records; every ordinary spawnable type has loaded art', () => {
+  assert.equal(best.types.length, 112);
+  let n = 0;
+  for (let i = 0; i < 104; i++) if (best.picIndex(i) >= 2) { n++; assert.ok(best.picIndex(i) < 37); }
+  assert.ok(n > 80);
+});
+t('each floor gets 145 legal monsters off solid rock', () => {
+  const rng = new Rng(7);
+  for (const f of [1, 5, 25, 100, 250]) {
+    const list = generateFloor(rng, D, best, f, { x: 0, y: 0 });
+    assert.equal(list.length, 145);
+    for (const m of list) { assert.ok(best.valid(m.type, f)); assert.ok(!D.rock(m.x, m.y, f)); assert.ok(m.hp >= 1); }
+  }
+});
+t('character creation follows race base + 60 points', () => {
+  const rng = new Rng(3), races = readRaces(exe);
+  for (let r = 0; r < 8; r++) {
+    const p = rollProfile(rng, races[r]);
+    assert.equal(p.stats.reduce((a, b) => a + b, 0), races[r].stats.reduce((a, b) => a + b, 0) + 60);
+    const c = makeCharacter(rng, { name: 'X', raceIndex: r, race: races[r], classIndex: 0, profile: p });
+    assert.equal(c.hpMax, c.con + c.luck); assert.equal(c.spMax, 0);
+  }
+});
+t('combat rolls are non-negative and sometimes connect', () => {
+  const rng = new Rng(11), weapons = readWeapons(exe), armor = readArmor(exe);
+  const p = { level: 3, str: 25, luck: 18, agi: 18, combatBonus: 0, weapon: 6, armor: 2 };
+  let hits = 0, taken = 0;
+  for (let i = 0; i < 500; i++) {
+    const a = playerAttack(rng, p, { level: 3 }, best.types[0], weapons);
+    const b = monsterAttack(rng, p, { level: 3 }, best.types[0], armor);
+    assert.ok(a >= 0 && b >= 0); if (a) hits++; if (b) taken++;
+  }
+  assert.ok(hits > 50 && taken > 0);
 });
 console.log(`\n${passed} passed`);

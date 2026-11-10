@@ -183,6 +183,7 @@ export class Renderer {
     const d = r.dir, fdx = DX[d], fdy = DY[d], rdx = RX[d], rdy = RY[d];
     const actors = [];
     for (const m of g.visibleMonsters()) {
+      if (g.hidden && m.x === g.hidden.x && m.y === g.hidden.y) continue;
       if (!g.lineOfSight(m.x, m.y)) continue;
       const dx = m.x - g.x, dy = m.y - g.y;
       const fw = dx * fdx + dy * fdy, sd = dx * rdx + dy * rdy;
@@ -227,7 +228,20 @@ export class Renderer {
     this.drawActors(g, r, depth);
   }
 
-  views(g) { for (const dir of [0, 2, 1, 3]) this.viewport(g, viewRect(g.viewMode, dir)); }
+  views(g) {
+    const a = g.adjacent ? g.adjacent() : null;
+    if (a) g.hidden = a.m;
+    for (const dir of [0, 2, 1, 3]) this.viewport(g, viewRect(g.viewMode, dir));
+    g.hidden = null;
+    if (!a) return;
+    // Engaged monster: large in the pane facing it, with a level/HP strip.
+    const r = viewRect(g.viewMode, a.dir);
+    const pic = g.bestiary.picIndex(a.m.type);
+    const h = Math.trunc(r.h * 17 / 20);
+    this.billboard(pic, r.x + (r.w >> 1), r.y + r.h - h - 2, Math.trunc(h * 3 / 4), h, 0.2, r, null, g.bestiary.remap(a.m.type));
+    this.v.fill(r.x, r.y, r.w, SY(42), 14);
+    this.v.text(r.x + 4, r.y + 2, `LEVEL ${a.m.level}  HP ${Math.max(0, a.m.hp)}`, 15, 3, 4, 3, 4);
+  }
 
   mapRect() { return { x: 0, y: SY(0x1ae), w: 180, h: 380, cell: 10, cols: 18, rows: 38 }; }
 

@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.1 — exploration)
+## Status (v0.2 — characters, monsters, melee)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -32,10 +32,20 @@ hash, doors, secret doors, ladders across rock floors, trap doors, hidden
 pits, town locations); four simultaneous first-person views with textured
 walls and ladder sprites; three zoom sizes; explored-area map.
 
-Keys: arrows / keypad move, `U` up, `D` down, `Z` zoom, `M` map cursor blink.
+v0.2 adds: character creation using your ROLL.TXT screens (race, roll /
+reroll / design 24 points, name, class) with race and stat tables read from
+WORLD.EXE; the 112-record monster table, armour and weapon tables read from
+WORLD.EXE; 145 monsters per floor with a three-floor cache; monster pursuit;
+door jamming; melee exchanges, experience and death.
 
-Next: character creation (ROLL.TXT), monsters and combat (tables read from
-WORLD.EXE), items, spells, town services, saves, wilderness (WORLDMAP.BIN).
+Keys: arrows / keypad move, `F` fight, `T` wait, `U` up, `D` down, `Z` zoom.
+
+Not yet: monster specials (breath, poison, disease, drain) and spells, loot,
+items, weapons/armour menus, town services (levels are gained at the inn),
+quest dragons, saves, wilderness (WORLDMAP.BIN).
+
+Values come from the original EXE, so a few differ from the native port,
+which rebalances some entries (e.g. Demon damage, quest-dragon saves).
 
 ## Layout
 
@@ -46,8 +56,13 @@ src/data/exe.js      DGROUP access and table readers
 src/data/pic.js      WORLD.PIC / WALL.PIC RLE decoder
 src/data/font.js     .FNT bitmap fonts
 src/data/palette.js  VGA palette per floor
+src/data/roll.js     ROLL.TXT screens and class names
 src/engine/dungeon.js  DUNG.BIN geometry and features
 src/engine/game.js   exploration state and rules
+src/engine/character.js  creation rolls and starting values
+src/engine/monsters.js   bestiary, placement, movement
+src/engine/combat.js     melee formulas
+src/engine/rng.js        Borland rand() stream
 src/engine/render.js four-way views, sprites, map
 src/engine/video.js  1024x768 indexed framebuffer, text
 src/main.js          browser bootstrap and input

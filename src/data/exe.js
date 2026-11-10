@@ -42,3 +42,47 @@ export function readWeapons(exe, count = 12) {
   }
   return out;
 }
+
+/** Race records at DS:0150, 14 bytes: name ptr, six base stats, height, weight, lifespan (u16). */
+export function readRaces(exe, count = 8) {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const o = 0x150 + i * 14;
+    out.push({ name: exe.cstr(exe.u16(o)), stats: [...exe.bytes(o + 2, 6)],
+      height: exe.u16(o + 8), weight: exe.u16(o + 10), lifespan: exe.u16(o + 12) });
+  }
+  return out;
+}
+
+/** Armour records at DS:0214, 5 bytes: name ptr, defence, tier, weight. */
+export function readArmor(exe, count = 7) {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const o = 0x214 + i * 5;
+    out.push({ name: exe.cstr(exe.u16(o)), defense: exe.u8(o + 2), tier: exe.u8(o + 3), weight: exe.u8(o + 4) });
+  }
+  return out;
+}
+
+/**
+ * Monster records at DS:0237, 35 bytes each (112 records).
+ * Offsets: +0 name ptr, +2 defence, +4 damage, +6 min floor, +8 max floor,
+ * +15 family/quest step, +16 spell immunity, +17 HP factor, +18 attack,
+ * +19/+20 saving values, +22 defence modifier, +23 agility,
+ * +33 replacement colour for colour 17, +34 picture slot.
+ */
+export function readMonsters(exe, count = 112) {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const o = 0x237 + i * 35;
+    out.push({ index: i, name: exe.cstr(exe.u16(o)), def: exe.u16(o + 2), dmg: exe.u16(o + 4),
+      minL: exe.u16(o + 6), maxL: exe.u16(o + 8), family: exe.u8(o + 15), imm: exe.u8(o + 16),
+      hpF: exe.u8(o + 17), atk: exe.u8(o + 18), saveA: exe.u8(o + 19), saveB: exe.u8(o + 20),
+      defMod: exe.u8(o + 22), agi: exe.u8(o + 23), color: exe.u8(o + 33), picSlot: exe.u8(o + 34),
+      raw: exe.bytes(o, 35) });
+  }
+  return out;
+}
+
+/** DS:11ED: which of the 50 virtual WORLD.PIC slots the game loads. */
+export function readPicSlotFlags(exe) { return [...exe.bytes(0x11ed, 50)]; }

@@ -1,12 +1,19 @@
 // Exploration state and rules (movement, doors, ladders, pits).
 import { Dungeon, MAP_W, MAP_H, RULES } from './dungeon.js';
+import { generateFloor, advanceMonsters } from './monsters.js';
+import { playerAttack, monsterAttack, killExperience } from './combat.js';
 
 const DX = [0, 0, -1, 1], DY = [-1, 1, 0, 0];
 const LEFT = [2, 3, 1, 0], RIGHT = [3, 2, 0, 1];
 
 export class Game {
-  constructor(files, dungeonNumber = 1) {
+  constructor(files, dungeonNumber = 1, ctx = {}) {
     this.dungeon = new Dungeon(files.dung, dungeonNumber);
+    this.rng = ctx.rng; this.bestiary = ctx.bestiary; this.tables = ctx.tables;
+    this.player = ctx.player ?? null;
+    this.monsterCache = new Map();
+    this.combat = null; // last exchange {lines}
+    this.dead = false;
     this.floor = 0;
     this.x = MAP_W >> 1; this.y = MAP_H >> 1;
     this.viewMode = 0;
@@ -15,7 +22,67 @@ export class Game {
     this.pits = new Map(); // floor -> Set of x,y discovered chutes
     this.messages = [];
     this.monsters = [];
-    this.enterAtExit();
+    if (ctx.start) { this.x = ctx.start.x; this.y = ctx.start.y; if (this.dungeon.rock(this.x, this.y, 0)) this.relocate(); this.resetView(); }
+    else this.enterAtExit();
+  }
+
+  loadMonsters() {
+    if (!this.bestiary || this.floor <= 0) { this.monsters = []; return; }
+    if (!this.monsterCache.has(this.floor)) {
+      this.monsterCache.set(this.floor, generateFloor(this.rng, this.dungeon, this.bestiary, this.floor, this));
+      while (this.monsterCache.size > 3) this.monsterCache.delete(this.monsterCache.keys().next().value);
+    }
+    this.monsters = this.monsterCache.get(this.floor);
+  }
+
+  monsterAt(x, y) { return this.monsters.find((m) => m.x === x && m.y === y) ?? null; }
+
+  /** Monster in an orthogonal neighbour reachable through an open edge (WORLD func_0C970). */
+  adjacent() {
+    for (let d = 0; d < 4; d++) {
+      const x = this.x + DX[d], y = this.y + DY[d];
+      if (this.dungeon.between(this.x, this.y, x, y, this.floor) !== 3) continue;
+      const m = this.monsterAt(x, y);
+      if (m) return { m, dir: d };
+    }
+    return null;
+  }
+
+  turn() { if (this.bestiary && this.floor > 0) advanceMonsters(this.rng, this); }
+
+  counter(a, lines) {
+    const p = this.player, t = this.bestiary.types[a.m.type];
+    const dmg = monsterAttack(this.rng, p, a.m, t, this.tables.armor);
+    const dir = ['NORTH', 'SOUTH', 'WEST', 'EAST'][a.dir];
+    if (dmg <= 0) lines.push(`${dir} MISSES.`);
+    else {
+      p.hp = Math.max(0, p.hp - dmg);
+      lines.push(`${dir} HITS FOR ${dmg}.`);
+      if (p.hp === 0) { lines.push('YOU HAVE BEEN KILLED!'); this.dead = true; }
+    }
+  }
+
+  fight() {
+    const a = this.adjacent();
+    if (!a) { this.say('THERE IS NOTHING TO FIGHT.'); return; }
+    const p = this.player, t = this.bestiary.types[a.m.type];
+    const lines = [];
+    const dmg = playerAttack(this.rng, p, a.m, t, this.tables.weapons);
+    if (dmg <= 0) lines.push('YOU MISS.');
+    else { a.m.hp -= dmg; lines.push(`YOU HIT FOR ${dmg}.`); }
+    if (a.m.hp <= 0) {
+      const xp = killExperience(a.m, t);
+      p.xp += xp; p.kills++;
+      this.monsters.splice(this.monsters.indexOf(a.m), 1);
+      lines.push(`THE ${t.name} IS DEAD!`, `YOU GAIN ${xp} EXPERIENCE.`);
+    } else this.counter(a, lines);
+    this.messages = lines;
+  }
+
+  wait() {
+    const a = this.adjacent();
+    if (a) { const lines = ['YOU WAIT.']; this.counter(a, lines); this.messages = lines; }
+    else { this.turn(); this.say('TIME PASSES.'); }
   }
 
   seen(x, y) { return this.visited[y * MAP_W + x] === 1; }
@@ -62,7 +129,7 @@ export class Game {
   relocate() {
     for (let i = 0; i < 50000; i++) {
       const x = Math.floor(Math.random() * MAP_W), y = Math.floor(Math.random() * MAP_H);
-      if (this.dungeon.rock(x, y, this.floor)) continue;
+      if (this.dungeon.rock(x, y, this.floor) || this.monsterAt(x, y)) continue;
       this.x = x; this.y = y; this.resetView();
       return true;
     }
@@ -71,7 +138,10 @@ export class Game {
 
   say(...lines) { this.messages = lines; }
 
-  visibleMonsters() { return this.monsters; }
+  visibleMonsters() {
+    if (!this.bestiary) return [];
+    return this.monsters.map((m) => ({ x: m.x, y: m.y, pic: this.bestiary.picIndex(m.type), remap: this.bestiary.remap(m.type) }));
+  }
 
   lineOfSight(tx, ty) {
     let mx = this.x, my = this.y;
@@ -101,7 +171,8 @@ export class Game {
     f = Math.max(0, Math.min(RULES.maxFloor, f));
     if (f === this.floor) return false;
     this.floor = f;
-    if (this.dungeon.rock(this.x, this.y, f)) this.relocate();
+    this.loadMonsters();
+    if (this.dungeon.rock(this.x, this.y, f) || this.monsterAt(this.x, this.y)) this.relocate();
     this.resetView();
     return true;
   }
@@ -111,10 +182,15 @@ export class Game {
     if (nx < 0 || nx >= MAP_W || ny < 0 || ny >= MAP_H) { this.say('THE EDGE OF THE MAP.'); return 'blocked'; }
     const e = this.dungeon.between(this.x, this.y, nx, ny, this.floor);
     if (e === 0) { this.say('A SOLID WALL.'); return 'blocked'; }
+    if (this.monsterAt(nx, ny)) {
+      this.say(e === 3 ? 'SOMETHING BLOCKS THE WAY. HIT F TO FIGHT.' : e === 2 ? 'THE SECRET DOOR IS JAMMED.' : 'THE DOOR IS JAMMED.');
+      return 'blocked';
+    }
     this.x = nx; this.y = ny;
     this.messages = e === 2 ? ['A SECRET DOOR OPENS!'] : [];
     this.reveal();
     this.checkPit();
+    this.turn();
     return e === 1 ? 'door' : 'step';
   }
 
