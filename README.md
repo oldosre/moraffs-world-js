@@ -110,6 +110,13 @@ can wake early on deep floors, and the inn uses the original experience
 curve, 250 x 1.36^(level-1) - 130. `X` shows the whole current floor's map
 at the original's expanded scale.
 
+v0.8.1: the seeing stone no longer marks solid rock (squares walled on all
+four sides), and loading a save clears any such squares from every floor's
+map. Hidden pits are drawn on squares that were already seen when you
+arrived on the floor, as WORLD does with its per-visit copy of the map, so
+a chute you have seen appears once you leave the floor and come back (or
+reload).
+
 Not yet: spell help pages, carrying weight (feather, fast move and
 invisibility are recorded but have no effect yet), quest dragons,
 wilderness (WORLDMAP.BIN).

@@ -153,7 +153,7 @@ export class Game {
         if (this.floor > RULES.majorDescendMax || this.floor >= RULES.maxFloor) return ['IT DOES NOT WORK THIS DEEP.'];
         this.changeFloor(this.floor + 1); this.relocate(); return ['YOU SINK THROUGH THE FLOOR', `TO FLOOR ${this.floor}.`];
       case 'healPotion': p.items.healPotion--; p.hp = p.hpMax; return ['YOU ARE FULLY HEALED.'];
-      case 'seeingStone': p.items.seeingStone--; this.visited.fill(1); return ['THE WHOLE FLOOR IS REVEALED', 'ON YOUR MAP. THE STONE CRUMBLES.'];
+      case 'seeingStone': p.items.seeingStone--; this.visited.fill(1); this.pruneRock(this.visited, this.floor); return ['THE WHOLE FLOOR IS REVEALED', 'ON YOUR MAP. THE STONE CRUMBLES.'];
       case 'teleportStone': p.items.teleportStone--; this.changeFloor(0); this.relocate(); return ['YOU ARE WHISKED BACK TO TOWN.'];
       case 'grenade': {
         if (!a) return ['SAVE IT FOR A MONSTER.'];
@@ -189,6 +189,19 @@ export class Game {
     if (!this.maps) this.maps = new Map();
     if (!this.maps.has(this.floor)) this.maps.set(this.floor, new Uint8Array(MAP_W * MAP_H));
     this.visited = this.maps.get(this.floor);
+    if (this.snapFloor !== this.floor) this.snapshotMap();
+  }
+
+  // WORLD copies a floor's seen-map aside when it loads the floor (04C1:56EC,
+  // into DS:CBDC); the map's chute marks test that copy (04C1:51FD), so a
+  // hidden pit shows only on squares seen on an earlier visit.
+  snapshotMap() { this.seenBefore = this.visited.slice(); this.snapFloor = this.floor; }
+
+  /** Clear map memory for solid-rock squares (walled on all four sides). */
+  pruneRock(bits, floor) {
+    for (let y = 0; y < MAP_H; y++) for (let x = 0; x < MAP_W; x++)
+      if (bits[y * MAP_W + x] && this.dungeon.rock(x, y, floor)) bits[y * MAP_W + x] = 0;
+    return bits;
   }
 
   resetView() { this.useFloorMap(); this.mapOrigin = null; this.reveal(); }
@@ -244,8 +257,8 @@ export class Game {
   }
 
   knownPit(x, y) {
-    const s = this.pits.get(this.floor);
-    return !!s && s.has(y * MAP_W + x) && this.dungeon.pitfallTarget(x, y, this.floor) !== this.floor;
+    const s = this.pits.get(this.floor), i = y * MAP_W + x;
+    return (this.seenBefore?.[i] === 1 || (!!s && s.has(i))) && this.dungeon.pitfallTarget(x, y, this.floor) !== this.floor;
   }
 
   changeFloor(f) {

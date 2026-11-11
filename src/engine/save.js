@@ -71,7 +71,9 @@ export function restore(s, files, ctx) {
   game.maps = new Map();
   for (const m of s.maps ?? []) if (Number.isInteger(m.floor) && m.floor >= 0 && typeof m.bits === 'string') game.maps.set(m.floor, b64ToBits(m.bits, MAP_W * MAP_H));
   game.maps.set(game.floor, b64ToBits(s.visited, MAP_W * MAP_H));
+  for (const [f, bits] of game.maps) game.pruneRock(bits, f);
   game.visited = game.maps.get(game.floor);
+  game.snapshotMap();
   game.reveal();
   return game;
 }

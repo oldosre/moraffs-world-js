@@ -211,12 +211,37 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   t2('explored maps of every floor survive save, export and import', () => {
     const k = new Game(files, 0, { ...mk(), player, start: { x: 0x38, y: 0x3c } });
     const floors = [0, 1, 2, 77, 120, 250];
-    for (const f of floors) { k.changeFloor(f); for (let i = 0; i < 40; i++) k.mark((i * 7 + f) % 80, (i * 3 + f) % 110); }
+    for (const f of floors) { k.changeFloor(f); for (let i = 0; i < 40; i++) { const x = (i * 7 + f) % 80, y = (i * 3 + f) % 110; if (!k.dungeon.rock(x, y, f)) k.mark(x, y); } }
     const src = new SaveStore(new MemStorage()); src.write(4, serialize(k));
     const back = new SaveStore(new MemStorage()); back.importData(JSON.parse(JSON.stringify(src.exportAll())));
     const h = restore(back.read(4), files, mk());
     for (const f of floors) assert.equal([...h.maps.get(f)].join(''), [...k.maps.get(f)].join(''), `floor ${f} map`);
     h.changeFloor(77); assert.ok(h.visited.some(Boolean), 'returning to a floor shows its map');
+  });
+  t2('seeing stone and loaded saves leave solid rock unexplored', () => {
+    const k = new Game(files, 0, { ...mk(), player: structuredClone(player), start: { x: 0x38, y: 0x3c } });
+    k.changeFloor(5); k.player.items.seeingStone = 1; k.useItem('seeingStone');
+    let rock = 0, open = 0;
+    for (let y = 0; y < 110; y++) for (let x = 0; x < 80; x++) {
+      if (k.dungeon.rock(x, y, 5)) { rock++; assert.ok(!k.seen(x, y)); } else { open++; assert.ok(k.seen(x, y)); }
+    }
+    assert.ok(rock > 0 && open > 0);
+    k.visited.fill(1); k.changeFloor(6); k.maps.get(6).fill(1);
+    const h = restore(serialize(k), files, mk());
+    for (const f of [5, 6]) { const m = h.maps.get(f); for (let i = 0; i < m.length; i++) if (k.dungeon.rock(i % 80, Math.trunc(i / 80), f)) assert.equal(m[i], 0); }
+  });
+  t2('hidden pits show on the map only for squares seen on an earlier visit', () => {
+    const k = new Game(files, 0, { ...mk(), player: structuredClone(player), start: { x: 0x38, y: 0x3c } });
+    let f = 0, pit = null;
+    for (f = 1; f < 60 && !pit; f++) for (let y = 1; y < 109 && !pit; y++) for (let x = 1; x < 79; x++)
+      if (k.dungeon.pitfallTarget(x, y, f) !== f && !k.dungeon.rock(x, y, f)) { pit = { x, y, f }; break; }
+    assert.ok(pit);
+    k.changeFloor(pit.f); k.mark(pit.x, pit.y);
+    assert.ok(!k.knownPit(pit.x, pit.y), 'not on the visit it was first seen');
+    k.changeFloor(pit.f === 1 ? 2 : pit.f - 1); k.changeFloor(pit.f);
+    assert.ok(k.knownPit(pit.x, pit.y), 'shown after coming back');
+    const h = restore(serialize(k), files, mk());
+    assert.ok(h.knownPit(pit.x, pit.y), 'and after loading the save');
   });
   t2('malformed saves are rejected; damaged slots are reported', () => {
     assert.throws(() => validate({ format: 'other' }));
