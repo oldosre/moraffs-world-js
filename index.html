@@ -25,12 +25,14 @@
   <button id="exportBtn" type="button">Export saves</button>
   <label>Import saves<input id="importFile" type="file" accept=".json,application/json"></label>
   <span id="saveMsg"></span>
+  <span id="ver" style="opacity:.5;margin-left:1em"></span>
 </div>
 <div id="status"></div>
 <label id="pick" hidden>Or choose your Moraff's World folder: <input type="file" webkitdirectory multiple></label>
 <script type="module">
   import { boot } from './src/main.js';
   const status = document.getElementById('status');
+  import('./src/version.js').then((m) => { document.getElementById('ver').textContent = 'v' + m.VERSION; }).catch(() => {});
   const canvas = document.getElementById('screen');
   const saveMsg = document.getElementById('saveMsg');
   function wireSaves(mw) {

@@ -490,7 +490,7 @@ export class Game {
     if (l < 0) return "'U' TO GO UP";
     if (l > 0) return "'D' TO GO DOWN";
     const t = this.trapHere();
-    if (t >= 0) return this.canUseTrap(t) ? "'K' TO USE TRAP DOOR" : `TRAP DOOR NEEDS KEY ${t}`;
+    if (t >= 0) return this.canUseTrap(t) ? `'K': TRAP DOOR TO ${t}` : `TRAP DOOR TO ${t} NEEDS KEY`;
     return '';
   }
 }

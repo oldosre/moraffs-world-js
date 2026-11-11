@@ -1,6 +1,6 @@
 {
   "name": "moraffs-world-js",
-  "version": "0.13.1",
+  "version": "0.13.2",
   "description": "Browser reimplementation of Moraff's World that runs on your original game files",
   "type": "module",
   "license": "MIT",

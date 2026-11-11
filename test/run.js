@@ -576,3 +576,9 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   });
   console.log(`${n} quest tests passed`);
 }
+
+{
+  const { VERSION } = await import('../src/version.js');
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(VERSION, pkg.version); console.log('ok - version label matches package.json');
+}
