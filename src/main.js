@@ -115,8 +115,10 @@ export async function boot(canvas, status, filesOverride) {
     D(X1 + 2, Y1 + 6, (a.m.level < 10 ? 'LEVEL:' : 'LEV:') + a.m.level, 15, 0, hx);
     video.fill(SX(hx), SY(Y1 + 4), SX(X2 - 39) - SX(hx), SY(Y1 + 44) - SY(Y1 + 4), 14);
     D(hx, Y1 + 4, 'HP:' + Math.max(0, a.m.hp), 15, 0, X2 - 39);
+    // 04C1:89DB: the label shortens on deeper floors; the value is printed "%-20.0f".
     const xv = monsterXp(a.m, A.bestiary.types[a.m.type]);
-    D(X1 + 1, Y2 - 43, 'EXP. VALUE: ' + xv, 15, 0, X2);
+    const f = game.floor, pre = f > 80 ? '' : f > 40 ? 'EX:' : f > 10 ? 'EXP: ' : 'EXP. VALUE: ';
+    D(X1 + 1, Y2 - 43, pre + Math.round(xv).toString().padEnd(20), 15);
   }
 
   function drawExplore() {
@@ -395,7 +397,7 @@ export async function boot(canvas, status, filesOverride) {
     const ev = events.shift();
     if (!ev) return next();
     switch (ev.type) {
-      case 'kill': return message(['YOU KILLED IT!', `YOU GAIN ${ev.xp} EXPERIENCE POINTS.`], next);
+      case 'kill': return message(['YOU KILLED IT!', `YOU GAIN ${Math.round(ev.xp)} EXPERIENCE POINTS.`], next);
       case 'pill': return message([`YOU FOUND A${ev.color === 'ORANGE' ? 'N' : ''} ${ev.color} PILL.`, 'PILLS CAN BE TAKEN ONCE', 'ITEM USE ARRIVES.'], next);
       case 'key': return message(['YOU FOUND A KEY!', `IT IS LABELED ${ev.label}.`, `IT OPENS TRAP DOORS MARKED ${ev.label}.`], next);
       case 'armor': return menu([[`YOU FIND ${ev.name} ARMOR.`, 14]], [{ text: 'TAKE IT' }, { text: 'LEAVE IT' }], (n) => {

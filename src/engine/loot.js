@@ -56,7 +56,13 @@ export function takeStones(p, pile, first) {
  * orbs, items) are applied now; returns a list of events for the UI, some of
  * which ask for a choice ({type:'armor'} and {type:'stones'}).
  */
-export const monsterXp = (mon, type) => Math.max(1, mon.level * type.hpF + type.atk + type.def);
+// 14A8:B8D4: (5 x 1.23^L + L + 1) x (multiplier + 1), L = monster level capped
+// at 130; a multiplier of -1 means the monster is worth nothing.
+export function monsterXp(mon, type) {
+  if (type.xpMul === -1) return 0;
+  const L = Math.min(mon.level, 130);
+  return (Math.pow(1.23, L) * 5 + (L + 1)) * (type.xpMul + 1);
+}
 
 export function rollTreasure(rng, p, mon, type, depth, armorTable) {
   upgradeInventory(p);

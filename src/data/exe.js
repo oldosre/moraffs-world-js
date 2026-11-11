@@ -70,7 +70,8 @@ export function readArmor(exe, count = 7) {
  * +13 level-drain amount, +14 attribute touch (signed), +15 breath (1 fire, 2 ice, 3 acid,
  * 4 disease, 5 poison), +16 kind (1 poisons, 2 diseases, 6 puffball, 100 spell-immune),
  * +17 HP factor, +18 attack,
- * +19/+20 saving values, +22 defence modifier, +23 agility,
+ * +19/+20 saving values, +22 defence modifier (also action speed), +23 agility,
+ * +31 experience multiplier (signed word; -1 gives no experience),
  * +33 replacement colour for colour 17, +34 picture slot.
  */
 export function readMonsters(exe, count = 112) {
@@ -80,7 +81,7 @@ export function readMonsters(exe, count = 112) {
     out.push({ index: i, name: exe.cstr(exe.u16(o)), def: exe.u16(o + 2), dmg: exe.u16(o + 4),
       minL: exe.u16(o + 6), maxL: exe.u16(o + 8), drain: exe.u8(o + 13), touch: exe.i8(o + 14), breath: exe.u8(o + 15), kind: exe.u8(o + 16), imm: exe.u8(o + 16),
       hpF: exe.u8(o + 17), atk: exe.u8(o + 18), saveA: exe.u8(o + 19), saveB: exe.u8(o + 20),
-      defMod: exe.u8(o + 22), agi: exe.u8(o + 23), color: exe.u8(o + 33), picSlot: exe.u8(o + 34),
+      defMod: exe.u8(o + 22), agi: exe.u8(o + 23), xpMul: (exe.u16(o + 31) << 16) >> 16, color: exe.u8(o + 33), picSlot: exe.u8(o + 34),
       raw: exe.bytes(o, 35) });
   }
   return out;

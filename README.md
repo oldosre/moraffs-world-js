@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.12 — trap doors)
+## Status (v0.13 — kill experience)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -161,6 +161,13 @@ own it. Stepping onto a trap door tells you its number and whether you hold
 its key (04C1:A791); `K` drops you to that floor at a random open square
 10..69 across and 10..99 down (04C1:A6FA). A fifth cheat lets you use trap
 doors without keys.
+
+v0.13 uses WORLD's kill experience (14A8:B8D4): (5 x 1.23^L + L + 1) x
+(m + 1), where L is the monster's level capped at 130 and m is a per-monster
+multiplier read from the monster table (-1 means no experience). A level-130
+monster with multiplier 0 is worth 2,435,759,984,643, the figure DOSBox
+shows. The monster strip prints the value as the original does, with its
+label shortening below floors 10, 40 and 80.
 
 Not yet: spell help pages, carrying weight (fast move and invisibility
 are recorded but have no effect yet),

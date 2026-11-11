@@ -178,6 +178,16 @@ t('monster specials: breath, drains, puffballs, sleep', () => {
   const q = { str: 10, int: 10, wis: 10, con: 10, agi: 10, luck: 10 };
   statTouch(q, -4); statTouch(q, 6); assert.deepEqual([q.con, q.luck, q.str], [9, 11, 10]);
 });
+{
+  const { monsterXp } = await import('../src/engine/loot.js');
+  t('kill experience follows (5 x 1.23^L + L + 1) x (multiplier + 1)', () => {
+    // the value DOSBox shows for a level-160 walking sword (level capped at 130)
+    assert.equal(Math.round(monsterXp({ level: 160 }, { xpMul: 0 })), 2435759984643);
+    assert.ok(Math.abs(monsterXp({ level: 1 }, { xpMul: 1 }) - 16.3) < 1e-9);
+    assert.equal(monsterXp({ level: 50 }, { xpMul: -1 }), 0);
+    assert.ok(best.types.some((t) => t.xpMul > 0));
+  });
+}
 t('experience thresholds follow 250 * 1.36^(n-1) - 130', () => {
   assert.ok(Math.abs(experienceForLevel(1) - 120) < 1e-9);
   assert.ok(Math.abs(experienceForLevel(2) - 210) < 1e-9);
