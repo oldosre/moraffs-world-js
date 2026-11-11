@@ -7,6 +7,7 @@ import { rollTreasure } from './loot.js';
 import { tickEffects, clearBattleEffects, battleEffect, preparationEffect, permanentEffect, payForCast, available, CAT, SOURCE, PILL_EFFECT } from './spells.js';
 import { PILLS } from './loot.js';
 import { CLASS } from './character.js';
+import { moveCost } from './weight.js';
 
 const DX = [0, 0, -1, 1], DY = [-1, 1, 0, 0];
 const LEFT = [2, 3, 1, 0], RIGHT = [3, 2, 0, 1];
@@ -66,6 +67,50 @@ export class Game {
 
   turn() { if (this.bestiary && this.floor > 0) advanceMonsters(this.rng, this); }
 
+  /**
+   * 04C1:7FB1: let `t` units of time pass.  Every monster's action timer runs
+   * down (a slowed monster sometimes gains agility/3 back); one standing in an
+   * open square beside you strikes each time its timer drops below zero, then
+   * winds up again by (85 - speed)/3 + 10.  Doors and walls keep it off you.
+   */
+  passTime(t, lines) {
+    if (this.floor <= 0 || !this.bestiary || t <= 0) return;
+    const p = this.player, e = p.eff ?? {};
+    for (const m of [...this.monsters]) {
+      m.timer = (m.timer ?? 0) - t;
+      if (e.slow > 0 && this.rng.scaled(4) === 0) m.timer += Math.trunc(p.agi / 3);
+      const dx = m.x - this.x, dy = m.y - this.y;
+      if (Math.abs(dx) + Math.abs(dy) !== 1) continue;
+      if (this.dungeon.between(this.x, this.y, m.x, m.y, this.floor) !== 3) continue;
+      const dir = dy < 0 ? 0 : dy > 0 ? 1 : dx < 0 ? 2 : 3;
+      const speed = this.bestiary.types[m.type].defMod;
+      for (let n = 1; m.timer < 0; n++) {
+        if (n === 3) m.timer = p.agi;
+        m.timer += Math.trunc((85 - speed) / 3) + 10;
+        if (m.hp > 0 && !this.dead && this.monsters.includes(m)) this.counter({ m, dir }, lines);
+      }
+    }
+  }
+
+  /** 04C1:A660: after a step or a wait, time passes half the time, then monsters move. */
+  endTurn(lines) {
+    if (this.rng.scaled(2)) this.passTime(moveCost(this.player, this.tables), lines);
+    this.turn();
+  }
+
+  /** 04C1:B898: a swing costs the weapon's time, plus (85 - agility)/5 for a slow fighter. */
+  swingTime(lines) {
+    const p = this.player, w = this.tables.weapons[p.weapon] ?? this.tables.weapons[0];
+    this.passTime(w.speed, lines);
+    if (85 - p.agi > 1) this.passTime(Math.trunc((85 - p.agi) / 5), lines);
+  }
+
+  /** 04C1:BB9A: cast time (10 battle, 100 preparation, a month permanent) in 60-unit slices. */
+  castTime(t, lines) {
+    if (t < 60) this.passTime(t, lines);
+    else if (t < 30000) for (let i = 0; i < Math.trunc(t / 60); i++) this.passTime(60, lines);
+  }
+
   counter(a, lines) {
     const p = this.player, t = this.bestiary.types[a.m.type];
     const dir = ['NORTH', 'SOUTH', 'WEST', 'EAST'][a.dir];
@@ -84,7 +129,7 @@ export class Game {
     if (dmg <= 0) lines.push('YOU MISS.');
     else { a.m.hp -= dmg; lines.push(`YOU HIT FOR ${dmg}.`); }
     if (a.m.hp <= 0) this.kill(a.m, lines);
-    else this.counter(a, lines);
+    this.swingTime(lines);
     tickEffects(p, this.cheats.god);
     this.messages = lines;
   }
@@ -136,18 +181,23 @@ export class Game {
     if (cat === CAT.PREPARATION) {
       const m = preparationEffect(this.rng, this, idx);
       if (!m) return { ok: false, lines: ['THAT CANNOT WORK HERE.'] };
-      this.pay(cat, idx, source); lines.push(m); tickEffects(p, this.cheats.god); this.messages = lines; return { ok: true, lines };
+      const f0 = this.floor;
+      this.pay(cat, idx, source); lines.push(m); tickEffects(p, this.cheats.god);
+      this.castTime(this.floor !== f0 ? 1 : 100, lines);
+      if (p.hp <= 0) this.dead = true;
+      this.messages = lines; return { ok: true, lines };
     }
     this.pay(cat, idx, source);
     const t = this.bestiary.types[a.m.type];
     const r = battleEffect(this.rng, this, cat, idx, a.m, t);
     if (r.kind === 'damage') {
       a.m.hp -= r.amount; lines.push(`IT DOES ${r.amount} POINTS.`);
-      if (a.m.hp <= 0) this.kill(a.m, lines); else this.counter(a, lines);
+      if (a.m.hp <= 0) this.kill(a.m, lines);
     } else if (r.kind === 'kill') this.kill(a.m, lines);
     else if (r.kind === 'banish') { this.banish(a.m); clearBattleEffects(p); lines.push('THE MONSTER VANISHES.'); }
     else if (r.kind === 'escape') { this.relocate(); clearBattleEffects(p); lines.push('YOU SLIP AWAY.'); }
-    else { lines.push(r.msg); this.counter(a, lines); }
+    else lines.push(r.msg);
+    this.castTime(10, lines);
     tickEffects(p, this.cheats.god);
     if (p.hp <= 0) this.dead = true;
     this.messages = lines;
@@ -200,9 +250,9 @@ export class Game {
 
   wait() {
     if (this.player?.eff) tickEffects(this.player, this.cheats.god);
-    const a = this.adjacent();
-    if (a) { const lines = ['YOU WAIT.']; this.counter(a, lines); this.messages = lines; }
-    else { this.turn(); this.say('TIME PASSES.'); }
+    const lines = ['TIME PASSES.'];
+    this.endTurn(lines);
+    this.messages = lines;
   }
 
   seen(x, y) { return this.visited[y * MAP_W + x] === 1; }
@@ -339,8 +389,9 @@ export class Game {
       if (m) { m.x = this.x; m.y = this.y; }   // trade places with it
       this.x = nx; this.y = ny;
       this.messages = e === 0 ? ['YOU PASS THROUGH THE WALL.'] : m ? ['YOU PASS THROUGH THE MONSTER.'] : [];
-      this.reveal(); this.checkPit(); this.turn();
+      this.reveal(); this.checkPit(); this.endTurn(this.messages);
       if (this.player?.eff) tickEffects(this.player, this.cheats.god);
+      if (this.player && this.player.hp <= 0) this.dead = true;
       return 'step';
     }
     if (e === 0) { this.say('A SOLID WALL.'); return 'blocked'; }
@@ -352,8 +403,9 @@ export class Game {
     this.messages = e === 2 ? ['A SECRET DOOR OPENS!'] : [];
     this.reveal();
     this.checkPit();
-    this.turn();
+    this.endTurn(this.messages);
     if (this.player?.eff) tickEffects(this.player, this.cheats.god);
+    if (this.player && this.player.hp <= 0) this.dead = true;
     return e === 1 ? 'door' : 'step';
   }
 

@@ -30,7 +30,7 @@ export function serialize(game) {
     viewMode: game.viewMode, rng: game.rng.s >>> 0,
     visited: bitsToB64(game.visited),
     maps: [...(game.maps ?? [])].filter(([f, bits]) => f !== game.floor && bits.some((b) => b)).map(([floor, bits]) => ({ floor, bits: bitsToB64(bits) })),
-    monsters: [...game.monsterCache].map(([floor, list]) => ({ floor, list: list.map((m) => [m.x, m.y, m.type, m.level, m.hp, m.maxHp]) })),
+    monsters: [...game.monsterCache].map(([floor, list]) => ({ floor, list: list.map((m) => [m.x, m.y, m.type, m.level, m.hp, m.maxHp, m.timer ?? 0]) })),
     pits: [...game.pits].map(([floor, set]) => ({ floor, cells: [...set] })),
     cheats: { ...game.cheats },
   };
@@ -66,7 +66,7 @@ export function restore(s, files, ctx) {
     cheats: Object.fromEntries(Object.entries(s.cheats ?? {}).filter(([k, v]) => ['god', 'ghost', 'float', 'freeItems'].includes(k) && v === true)) });
   game.rng.s = s.rng >>> 0;
   game.monsterCache = new Map((s.monsters ?? []).map((f) => [f.floor,
-    f.list.map(([x, y, type, level, hp, maxHp]) => ({ x, y, type, level, hp, maxHp }))]));
+    f.list.map(([x, y, type, level, hp, maxHp, timer = 0]) => ({ x, y, type, level, hp, maxHp, timer: Number(timer) || 0 }))]));
   game.pits = new Map((s.pits ?? []).map((f) => [f.floor, new Set(f.cells)]));
   game.floor = s.floor; game.x = s.x; game.y = s.y; game.viewMode = s.viewMode ?? 0;
   game.loadMonsters();

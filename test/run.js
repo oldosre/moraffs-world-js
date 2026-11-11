@@ -512,5 +512,35 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     assert.equal(T.classes.length, 7); assert.equal(T.go.length, 4); assert.ok(Object.values(T.labels).every((l) => l.length > 2));
     assert.ok(H.length >= 28 && H.every((h) => h.length === 8));
   });
+  {
+    const W = await import('../src/engine/weight.js');
+    t5('loaded weight, move cost and dropping', () => {
+      const p = mk(); p.agi = 10; p.weight = 150;
+      const base = W.loadedWeight(p, tables);
+      assert.equal(base, 150 + tables.armor[0].weight + tables.weapons[0].weight);
+      p.stones.copper = 33; p.stones.jewel = 1000; assert.equal(W.loadedWeight(p, tables), base + 2);
+      p.armors[3] = 2; assert.equal(W.loadedWeight(p, tables), base + 2 + 2 * tables.armor[3].weight);
+      p.eff.feather = 1; assert.equal(W.loadedWeight(p, tables), base + 2 + 2 * tables.armor[3].weight - 150); p.eff.feather = 0;
+      assert.equal(W.moveCost(p, tables), Math.trunc((W.loadedWeight(p, tables) + 100 - 100) / 100) + 1);
+      p.armor = 3; assert.ok(W.dropItem(p, 'armor', 3)); assert.equal(p.armor, 3); assert.ok(W.dropItem(p, 'armor', 3)); assert.equal(p.armor, 0);
+      assert.ok(!W.dropItem(p, 'armor', 0)); assert.ok(!W.dropItem(p, 'weapon', 0));
+      assert.ok(W.dropItem(p, 'coins', 0)); assert.equal(p.stones.copper, 0); assert.equal(p.stones.jewel, 1000);
+    });
+    t5('monster strikes follow action timers and need an open square', () => {
+      const strikes = (heavy) => {
+        const p = mk(); p.hp = p.hpMax = 1e9; p.agi = 10; if (heavy) p.armors[6] = 20;
+        const g = game(p, 3); g.changeFloor(20); g.cheats.god = true;
+        const m = g.monsters[1];
+        let spot = null;
+        for (let d = 0; d < 4 && !spot; d++) { const x = m.x - [0, 0, -1, 1][d], y = m.y - [-1, 1, 0, 0][d];
+          if (g.dungeon.between(x, y, m.x, m.y, 20) === 3 && !g.monsterAt(x, y)) spot = [x, y]; }
+        g.x = spot[0]; g.y = spot[1]; g.monsters = [m];
+        let n = 0; for (let i = 0; i < 300; i++) { const l = []; g.endTurn(l); n += l.length; m.x = m.x; g.monsters = [m]; }
+        return n;
+      };
+      const light = strikes(false), heavy = strikes(true);
+      assert.ok(light > 0 && heavy > light * 2, `${light} vs ${heavy}`);
+    });
+  }
   console.log(`${n} quest tests passed`);
 }

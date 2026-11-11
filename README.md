@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.10 — stats screen and dragon tracking)
+## Status (v0.11 — carrying weight and monster timing)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -80,7 +80,7 @@ armour, ring and body-armour bonuses feed the combat formulas.
 
 Keys: arrows / keypad move, `F` fight, `C` cast, `I` use item, `T` wait,
 `U` up / enter, `D` down, `W` weapons, `A` armour, `M` money, `P` pockets,
-`K` trap door, `Z` zoom, `X` whole-floor map, `V` view stats, `` ` `` cheats, `S` save, `Q` save and quit.
+`K` trap door, `Z` zoom, `X` whole-floor map, `V` view stats, `L` drop items, `` ` `` cheats, `S` save, `Q` save and quit.
 
 v0.7 replaces the view, map and text drawing with transcriptions of WORLD's
 own 1024x768x256 code, checked pixel for pixel against the original running
@@ -135,15 +135,28 @@ owning it or using it up.
 v0.10 adds the `V` view-stats screen, laid out as WORLD's (04C1:9339) with
 its labels read from WORLD.EXE: name, race, sex, class, money, weights,
 height, attributes, weapon and armour, poison and disease counters, body
-armour and the raise contract. Loaded weight counts carried stones only,
-since carrying weight is not modelled yet. Arriving on a floor shows the
+armour and the raise contract. Arriving on a floor shows the
 original's hints from your H.BIN (04C1:248E): the town hint in town, the
 dragon's warning on a quest floor whose dragon still lives, and otherwise
 a random general hint one arrival in twelve. On a dragon's floor the `X`
 map also says which way to go to reach it (04C1:A8D7).
 
-Not yet: spell help pages, carrying weight (feather, fast move and
-invisibility are recorded but have no effect yet),
+v0.11 adds carrying weight and replaces the port's simple counterattack
+with WORLD's monster timers. Loaded weight (04C1:2D8E) is body weight (none
+under a feather spell) plus copper, silver, ivory, gold and platinum coins
+at sixteen to the pound plus every armour and weapon you own at its table
+weight; jewel stones and jewels weigh nothing. Every monster has an action
+timer (04C1:7FB1). Time passes when you act: half of your steps and waits
+cost (load + 100 - 10 x agility)/100 + 1, a swing costs the weapon's own
+time plus (85 - agility)/5, a battle spell 10, a preparation spell 100. A
+monster in an open square beside you (not behind a door) strikes whenever
+its timer runs out, so a heavy load or a slow weapon earns you more blows.
+Above three times your body weight you cannot pick up stone piles. `L`
+drops one armour or weapon at a time (never skin or fist) or every coin of
+one kind.
+
+Not yet: spell help pages, carrying weight (fast move and invisibility
+are recorded but have no effect yet),
 wilderness (WORLDMAP.BIN).
 
 Values come from the original EXE, so a few differ from the native port,

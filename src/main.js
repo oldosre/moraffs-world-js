@@ -18,6 +18,7 @@ import { takeStones, STONES, PILLS, ITEM_NAMES, SPELL_FAMILY, monsterXp } from '
 import { CAT, SOURCE, CAT_NAMES, CREATE, available, canReadBook, PILL_EFFECT } from './engine/spells.js';
 import { CLASS, experienceForLevel } from './engine/character.js';
 import { enhanceWeapon } from './engine/quest.js';
+import { loadedWeight, tooHeavyForStones, dropItem, COINS } from './engine/weight.js';
 
 const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC', 'WALL.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
@@ -247,7 +248,6 @@ export async function boot(canvas, status, filesOverride) {
     const p = game.player, T = A.statsText, L = T.labels;
     video.fill(SX(0x2ce), 0, W - SX(0x2ce), H, 0);
     const X = 0x2d0, row = (y, str, c) => D(X, y, str, c);
-    const stones = Object.values(p.stones ?? {}).reduce((a, b) => a + b, 0);
     row(0, L.title + p.name, 3);
     row(0x3c, L.race + (A.tables.races[p.race]?.name ?? ''), 4);
     row(0x64, L.sex + T.sexes[p.sex ? 1 : 0], 4);
@@ -255,7 +255,7 @@ export async function boot(canvas, status, filesOverride) {
     row(0xbe, L.pocket + p.jewels, 8);
     row(0xe6, L.bank + p.bank, 8);
     row(0x10e, L.total + (p.jewels + p.bank), 8);
-    row(0x140, L.loaded + (p.weight + Math.trunc(stones / 16)), 5);
+    row(0x140, L.loaded + loadedWeight(p, A.tables), 5);
     row(0x168, L.naked + p.weight, 5);
     row(0x190, L.height + p.height, 5);
     [['str', 0x1c2], ['int', 0x1ea], ['wis', 0x212], ['con', 0x23a], ['agi', 0x262], ['luck', 0x28a]]
@@ -402,7 +402,8 @@ export async function boot(canvas, status, filesOverride) {
         if (n === 0) { p.armors[ev.armor] = Math.min(255, p.armors[ev.armor] + 1); }
         ui = null; next();
       }, { onLeave: next, foot: 'CHOOSE 1 OR 2' });
-      case 'stones': return menu([[`YOU FIND STONES WORTH ${ev.value} JP.`, 14], [`ABOUT ${ev.weight} POUNDS, MOSTLY ${ev.mostly}.`, 7]],
+      case 'stones': if (tooHeavyForStones(p, A.tables)) return message([`YOU FIND STONES WORTH ${ev.value} JP,`, 'BUT YOU ARE CARRYING TOO MUCH', 'TO PICK THEM UP.'], next);
+        return menu([[`YOU FIND STONES WORTH ${ev.value} JP.`, 14], [`ABOUT ${ev.weight} POUNDS, MOSTLY ${ev.mostly}.`, 7]],
         [{ text: 'TAKE ALL' }, { text: 'IVORY AND BETTER' }, { text: 'GOLD AND BETTER' }, { text: 'PLATINUM AND JEWEL' }, { text: 'JEWEL ONLY' }, { text: 'LEAVE THEM' }],
         (n) => { takeStones(p, ev.pile, [0, 2, 3, 4, 5, 6][n]); ui = null; next(); }, { onLeave: next });
       case 'cup': return message(['YOU FOUND A CUP OF HEALTH.', `YOU DRINK IT AND GAIN ${ev.gain} HP.`], next);
@@ -434,6 +435,31 @@ export async function boot(canvas, status, filesOverride) {
     if (pr.final) return message(['THE DRAGON KING FALLS AND SHRINKS', 'INTO A RAT THAT SCURRIES AWAY.',
       'YOU HAVE BEATEN THE MIGHTIEST', "MONSTER IN MORAFF'S WORLD!"], pick);
     pick();
+  }
+
+  // ---- drop items (L, 04C1:7756) ----
+  function dropMenu() {
+    const p = game.player;
+    const pick = (kind) => {
+      const table = kind === 'armor' ? A.tables.armor : A.tables.weapons, owned = kind === 'armor' ? p.armors : p.weapons;
+      const ids = [];
+      for (let i = 0; i < (kind === 'armor' ? 7 : 8); i++) if (owned[i] > 0) ids.push(i);
+      menu([[`DROP WHICH ${kind === 'armor' ? 'ARMOR' : 'WEAPON'}?`, 4], [`LOAD: ${loadedWeight(p, A.tables)} POUNDS`, 7]],
+        ids.map((i) => ({ text: `${table[i].name}${owned[i] > 1 ? ' X' + owned[i] : ''}  ${table[i].weight} LB`, dim: i === 0 })), (n) => {
+          const i = ids[n];
+          if (i === 0) return message([kind === 'armor' ? 'YOUR SKIN STAYS ON.' : 'YOU CANNOT DROP YOUR FISTS.'], () => pick(kind));
+          dropItem(p, kind, i); saveNow(); pick(kind);
+        }, { onLeave: dropMenu });
+    };
+    menu([['DROP WHAT?', 4], [`LOAD: ${loadedWeight(p, A.tables)} POUNDS, BODY ${p.weight}`, 7]],
+      [{ text: 'ARMOR' }, { text: 'WEAPON' }, { text: 'COINS' }], (n) => {
+        if (n === 0) return pick('armor');
+        if (n === 1) return pick('weapon');
+        menu([['DROP ALL COINS OF WHICH KIND?', 4], ['JEWEL STONES AND JEWELS WEIGH NOTHING.', 7]],
+          COINS.map((c) => ({ text: `${c.toUpperCase()} (${p.stones[c]})`, dim: !p.stones[c] })), (i) => {
+            dropItem(p, 'coins', i); saveNow(); dropMenu();
+          }, { onLeave: dropMenu });
+      });
   }
 
   // ---- cheats (` key) ----
@@ -645,6 +671,7 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === 'Z') game.viewMode = (game.viewMode + 1) % 3;
         else if (k === 'X') screen = 'map';
         else if (k === 'V') screen = 'stats';
+        else if (k === 'L') dropMenu();
         else if (e.code === 'Backquote') cheatMenu();
         else if (k === 'S') { if (saveNow()) game.say(`GAME SAVED TO SLOT ${slot}.`); }
         else if (k === 'Q') { if (saveNow()) { game = null; slot = -1; screen = 'slots'; notice = 'GAME SAVED.'; } }

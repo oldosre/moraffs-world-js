@@ -61,7 +61,7 @@ export function placeDragon(rng, dungeon, bestiary, floor, avoid, p, type) {
     // 04C1:4D77: hit points average two rolls of hpF*floor+1, plus 20 per floor.
     const span = bestiary.types[type].hpF * floor + 1;
     const hp = Math.min(32000, Math.max(1, ((rng.scaled(span) + rng.scaled(span) + 2) >> 1) + floor * 20));
-    return { x, y, type, level: floor, hp, maxHp: hp };
+    return { x, y, type, level: floor, hp, maxHp: hp, timer: 0 };
   }
   return null;
 }
@@ -85,7 +85,7 @@ export function generateFloor(rng, dungeon, bestiary, floor, avoid, player = nul
     const level = Math.max(1, floor + (rng.next() % 5) - 2);
     const cap = bestiary.hpCap(type, level);
     const hp = cap > 1 ? 1 + (rng.big() % cap) : 1;
-    list.push({ x, y, type, level, hp, maxHp: hp });
+    list.push({ x, y, type, level, hp, maxHp: hp, timer: 0 });
   }
   return list;
 }
