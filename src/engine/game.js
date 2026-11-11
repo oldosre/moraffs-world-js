@@ -2,7 +2,7 @@
 import { Dungeon, MAP_W, MAP_H, RULES } from './dungeon.js';
 import { generateFloor, advanceMonsters, placeDragon } from './monsters.js';
 import { playerAttack, monsterTurn } from './combat.js';
-import { questStep, slayDragon, upgradeQuest, dragonFor, QUEST_FIRST } from './quest.js';
+import { questStep, slayDragon, upgradeQuest, dragonFor, QUEST_FIRST, QUEST_FLOORS } from './quest.js';
 import { rollTreasure } from './loot.js';
 import { tickEffects, clearBattleEffects, battleEffect, preparationEffect, permanentEffect, payForCast, available, CAT, SOURCE, PILL_EFFECT } from './spells.js';
 import { PILLS } from './loot.js';
@@ -289,6 +289,31 @@ export class Game {
     return true;
   }
 
+  /**
+   * 04C1:248E: the hint shown on arriving at a floor.  Town always gets its
+   * own; a quest floor whose dragon still lives gets that dragon's warning;
+   * elsewhere one arrival in twelve gets a random general hint (8..15).
+   */
+  floorHint(f) {
+    if (f === 0) return 27;
+    const step = QUEST_FLOORS.indexOf(f);
+    if (step >= 0 && !(this.player?.quest & (1 << step))) return step;
+    if (this.rng.scaled(12) === 1) return 8 + this.rng.scaled(8);
+    return -1;
+  }
+
+  /**
+   * 04C1:A8D7: which way to the floor's quest dragon (0 N, 1 S, 2 W, 3 E),
+   * or -1.  The longer axis wins; ties go north/south.
+   */
+  dragonDirection() {
+    const d = this.monsters.find((m) => m.type >= QUEST_FIRST && m.type < QUEST_FIRST + 8);
+    if (!d) return -1;
+    const dx = this.x - d.x, dy = this.y - d.y;
+    if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 2 : 3;
+    return dy > 0 ? 0 : 1;
+  }
+
   knownPit(x, y) {
     const s = this.pits.get(this.floor), i = y * MAP_W + x;
     return (this.seenBefore?.[i] === 1 || (!!s && s.has(i))) && this.dungeon.pitfallTarget(x, y, this.floor) !== this.floor;
@@ -299,6 +324,7 @@ export class Game {
     if (f === this.floor) return false;
     this.floor = f;
     this.loadMonsters();
+    this.hint = this.floorHint(f);
     if (this.dungeon.rock(this.x, this.y, f) || this.monsterAt(this.x, this.y)) this.relocate();
     this.resetView();
     return true;

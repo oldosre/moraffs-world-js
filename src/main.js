@@ -1,5 +1,5 @@
 // Browser bootstrap: load the player's original files, then run the screens.
-import { ExeImage, readWeapons, readArmor, readRaces, readMonsters, readPicSlotFlags, readTownLists, readSpellNames } from './data/exe.js';
+import { ExeImage, readWeapons, readArmor, readRaces, readMonsters, readPicSlotFlags, readTownLists, readSpellNames, readStatsText, readHints } from './data/exe.js';
 import { splitPicFile, picRuns, decodePic } from './data/pic.js';
 import { Font } from './data/font.js';
 import { buildPalette, cyclePalette, CYCLE_HZ, C } from './data/palette.js';
@@ -44,6 +44,8 @@ export function loadAssets(f) {
     walls: splitPicFile(f['WALL.PIC']).map(picRuns),
     font: new Font(f['360X480.FNT']),
     dung: f['DUNG.BIN'],
+    statsText: readStatsText(exe),
+    hints: readHints(f['H.BIN']),
   };
 }
 
@@ -129,7 +131,14 @@ export async function boot(canvas, status, filesOverride) {
       sf.fit(video, 0x48c, y, 0x63f, 0, green, 8);
       sf.fit(video, 0x48c, y, 0x63f, 0, yellow, 4);
     });
-    game.messages.forEach((line, i) => D(0, i * 40, line, 15, 0, 0x2d0));
+    const hint = game.hint >= 0 ? A.hints[game.hint] : null;
+    if (hint) {
+      // 04C1:216B: eight orange lines from y 0x28, long ones fitted to 0x29E.
+      hint.forEach((line, i) => {
+        if (line.length > 26) sf.fit(video, 0, 0x28 + i * 0x32, 0x29e, 0, line, 5);
+        else D(0, 0x28 + i * 0x32, line, 5);
+      });
+    } else game.messages.forEach((line, i) => D(0, i * 40, line, 15, 0, 0x2d0));
     const p = game.player;
     const xp = Math.trunc(p.xp ?? p.exp ?? 0);
     if (p.level > 40) { D(0, 0x41a, `L:${p.level}`, 6); D(0x96, 0x41a, `X:${xp}`, 6); }
@@ -151,6 +160,12 @@ export async function boot(canvas, status, filesOverride) {
       video.clear(0);
       renderer.minimap(game, renderer.expandedRect());
       D(0, 0x47e, `FLOOR ${game.floor} - THE WHOLE LEVEL. HIT ANY KEY.`, 15);
+      // 04C1:A8D7: on a dragon's floor the map also points the way to it.
+      const dir = game.dragonDirection();
+      if (dir >= 0) D(0x4b0, 0x442, A.statsText.go[dir], 4);
+    } else if (screen === 'stats') {
+      drawExplore();
+      drawStats();
     } else if (screen === 'explore' || screen === 'dead') {
       drawExplore();
       if (screen === 'dead') { video.fill(0, SY(500), W, SY(260), 0); D(300, 540, 'YOU HAVE DIED.', 6); D(300, 610, 'YOUR ADVENTURE IS OVER.', 7); D(300, 680, 'HIT ANY KEY.', 4); }
@@ -227,6 +242,33 @@ export async function boot(canvas, status, filesOverride) {
   const PANE_W = SX(0x2d3), PANE_H = SY(0x1ae), ROW = 22;
   const P = (x, y, str, c, xmax = PANE_W - 4) => D(toDX(x), toDY(y), str, c, 0, toDX(xmax));
   const HOTKEYS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234';
+  // ---- view stats (04C1:9339): right side cleared, one line per field ----
+  function drawStats() {
+    const p = game.player, T = A.statsText, L = T.labels;
+    video.fill(SX(0x2ce), 0, W - SX(0x2ce), H, 0);
+    const X = 0x2d0, row = (y, str, c) => D(X, y, str, c);
+    const stones = Object.values(p.stones ?? {}).reduce((a, b) => a + b, 0);
+    row(0, L.title + p.name, 3);
+    row(0x3c, L.race + (A.tables.races[p.race]?.name ?? ''), 4);
+    row(0x64, L.sex + T.sexes[p.sex ? 1 : 0], 4);
+    row(0x8c, L.cls + T.classes[p.cls], 4);
+    row(0xbe, L.pocket + p.jewels, 8);
+    row(0xe6, L.bank + p.bank, 8);
+    row(0x10e, L.total + (p.jewels + p.bank), 8);
+    row(0x140, L.loaded + (p.weight + Math.trunc(stones / 16)), 5);
+    row(0x168, L.naked + p.weight, 5);
+    row(0x190, L.height + p.height, 5);
+    [['str', 0x1c2], ['int', 0x1ea], ['wis', 0x212], ['con', 0x23a], ['agi', 0x262], ['luck', 0x28a]]
+      .forEach(([k, y]) => row(y, L[k] + p[k], 6));
+    row(0x2bc, L.weapon + A.tables.weapons[p.weapon].name, 4);
+    row(0x2e4, L.armor + A.tables.armor[p.armor].name, 4);
+    if (p.diseased > 0) { row(0x316, L.diseased, 8); row(0x33e, L.conDrain + p.diseased, 8); }
+    if (p.poisoned > 0) { row(0x370, L.poisoned, 6); row(0x398, L.strDrain + p.poisoned, 6); }
+    if (p.bodyArmor > 0) row(0x3ca, L.body + p.bodyArmor, 6);
+    row(0x460, p.raise ? L.raise : L.noRaise, 6);
+    row(0x488, L.foot, 3);
+  }
+
   function drawUi() {
     if (!ui) return;
     if (ui.kind === 'grid') {
@@ -580,9 +622,11 @@ export async function boot(canvas, status, filesOverride) {
         break;
       case 'summary': startGame(); break;
       case 'map': screen = 'explore'; break;
+      case 'stats': screen = 'explore'; break;
       case 'dead': screen = 'slots'; game = null; slot = -1; break;
       case 'explore':
         if (ui) { uiKey(k); break; }
+        game.hint = -1;   // a hint stays up until the next command
         if (e.code in moves) game.step(moves[e.code]);
         else if (k === 'F') { game.fight(); if (game.loot) { const ev = game.loot; game.loot = null; showLoot(ev); } }
         else if (k === 'M') moneyView();
@@ -600,6 +644,7 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === 'D') game.down();
         else if (k === 'Z') game.viewMode = (game.viewMode + 1) % 3;
         else if (k === 'X') screen = 'map';
+        else if (k === 'V') screen = 'stats';
         else if (e.code === 'Backquote') cheatMenu();
         else if (k === 'S') { if (saveNow()) game.say(`GAME SAVED TO SLOT ${slot}.`); }
         else if (k === 'Q') { if (saveNow()) { game = null; slot = -1; screen = 'slots'; notice = 'GAME SAVED.'; } }

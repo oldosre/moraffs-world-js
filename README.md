@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.9 — quest dragons and cheats)
+## Status (v0.10 — stats screen and dragon tracking)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -80,7 +80,7 @@ armour, ring and body-armour bonuses feed the combat formulas.
 
 Keys: arrows / keypad move, `F` fight, `C` cast, `I` use item, `T` wait,
 `U` up / enter, `D` down, `W` weapons, `A` armour, `M` money, `P` pockets,
-`K` trap door, `Z` zoom, `X` whole-floor map, `` ` `` cheats, `S` save, `Q` save and quit.
+`K` trap door, `Z` zoom, `X` whole-floor map, `V` view stats, `` ` `` cheats, `S` save, `Q` save and quit.
 
 v0.7 replaces the view, map and text drawing with transcriptions of WORLD's
 own 1024x768x256 code, checked pixel for pixel against the original running
@@ -131,6 +131,16 @@ cost no attributes), walking through walls and monsters (you trade places
 with a monster), floating over hidden pits (the pit is still marked on
 your map), and using any magic item, scroll, wand, paper or pill without
 owning it or using it up.
+
+v0.10 adds the `V` view-stats screen, laid out as WORLD's (04C1:9339) with
+its labels read from WORLD.EXE: name, race, sex, class, money, weights,
+height, attributes, weapon and armour, poison and disease counters, body
+armour and the raise contract. Loaded weight counts carried stones only,
+since carrying weight is not modelled yet. Arriving on a floor shows the
+original's hints from your H.BIN (04C1:248E): the town hint in town, the
+dragon's warning on a quest floor whose dragon still lives, and otherwise
+a random general hint one arrival in twelve. On a dragon's floor the `X`
+map also says which way to go to reach it (04C1:A8D7).
 
 Not yet: spell help pages, carrying weight (feather, fast move and
 invisibility are recorded but have no effect yet),

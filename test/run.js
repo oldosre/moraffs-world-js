@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { ExeImage, readWeapons, readRaces, readArmor, readMonsters, readPicSlotFlags } from '../src/data/exe.js';
+import * as exeMod from '../src/data/exe.js';
 import { parseRoll } from '../src/data/roll.js';
 import { Rng } from '../src/engine/rng.js';
 import { Bestiary, generateFloor } from '../src/engine/monsters.js';
@@ -495,6 +496,21 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     const w = readWeapons(exe), p = { level: 1, str: 1, luck: 1, combatBonus: 0, weapon: 0, gauntlet: 0, eff: {} };
     const hits = (gl) => { p.gauntlet = gl; const r = new Rng(4); let n = 0; for (let i = 0; i < 2000; i++) if (playerAttack(r, p, { level: 1 }, best.types[0], w) > 0) n++; return n; };
     assert.ok(hits(50) > hits(0));
+  });
+  t5('dragon floors warn on arrival and the map points the way', () => {
+    const p = mk(), g = game(p);
+    g.changeFloor(8); assert.equal(g.hint, 1);
+    const d = g.monsters[0]; g.x = d.x + 10; g.y = d.y + 3; assert.equal(g.dragonDirection(), 2);
+    g.x = d.x - 2; g.y = d.y + 5; assert.equal(g.dragonDirection(), 0);
+    g.x = d.x; g.y = d.y - 1; assert.equal(g.dragonDirection(), 1);
+    g.x = d.x - 4; g.y = d.y; assert.equal(g.dragonDirection(), 3);
+    g.kill(d, []); g.loot = null; assert.equal(g.dragonDirection(), -1);
+    g.changeFloor(0); assert.equal(g.hint, 27);
+    g.changeFloor(8); assert.notEqual(g.hint, 1); assert.equal(g.dragonDirection(), -1);
+    const { readStatsText, readHints } = exeMod;
+    const T = readStatsText(exe), H = readHints(read('H.BIN'));
+    assert.equal(T.classes.length, 7); assert.equal(T.go.length, 4); assert.ok(Object.values(T.labels).every((l) => l.length > 2));
+    assert.ok(H.length >= 28 && H.every((h) => h.length === 8));
   });
   console.log(`${n} quest tests passed`);
 }

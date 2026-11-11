@@ -119,3 +119,33 @@ export function readSpellNames(exe) {
   return [0x4493, 0x44cf, 0x450b, 0x4547].map((base) =>
     Array.from({ length: 30 }, (_, i) => exe.cstr(exe.u16(base + i * 2))));
 }
+
+/**
+ * Labels for the view-stats screen (04C1:9339) and the dragon tracker
+ * (04C1:A8D7), read from DGROUP so no game text lives in this source.
+ */
+export function readStatsText(exe) {
+  const s = (o) => exe.cstr(o);
+  const L = {};
+  for (const [k, o] of Object.entries({
+    title: 0x2c05, race: 0x2c15, sex: 0x2c1c, cls: 0x2c22, pocket: 0x2c2a, bank: 0x2c3c, total: 0x2c4c,
+    loaded: 0x2c5a, naked: 0x2c6a, height: 0x2c79, str: 0x2c8b, int: 0x2c96, wis: 0x2ca5, con: 0x2cae,
+    agi: 0x2cbd, luck: 0x2cc7, weapon: 0x2cce, armor: 0x2cdf, diseased: 0x2cef, conDrain: 0x2d11,
+    poisoned: 0x2d2a, strDrain: 0x2d4c, body: 0x2d61, raise: 0x2d74, noRaise: 0x2d95, foot: 0x2db9,
+  })) L[k] = s(o);
+  return {
+    labels: L,
+    classes: Array.from({ length: 7 }, (_, i) => s(exe.u16(0x118d + 2 * i))),
+    sexes: Array.from({ length: 2 }, (_, i) => s(exe.u16(0x119b + 2 * i))),
+    go: [0x3252, 0x325b, 0x3242, 0x324a].map(s),   // north, south, west, east
+  };
+}
+
+/** H.BIN: hints of eight text lines each (04C1:240C reads hint n as lines 8n..8n+7). */
+export function readHints(buf) {
+  if (!buf) return [];
+  const lines = new TextDecoder('latin1').decode(buf).split(/\r?\n/);
+  const out = [];
+  for (let i = 0; i + 8 <= lines.length; i += 8) out.push(lines.slice(i, i + 8));
+  return out;
+}
