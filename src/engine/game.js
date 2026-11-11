@@ -401,7 +401,7 @@ export class Game {
     }
     this.x = nx; this.y = ny;
     this.messages = e === 2 ? ['A SECRET DOOR OPENS!'] : [];
-    if (this.trapHere() >= 0 && this.dungeon.ladderDelta(nx, ny, this.floor) === 0) this.messages.push(...this.trapLines(this.trapHere()));
+    if (this.trapHere() >= 0) this.messages.push(...this.trapLines(this.trapHere()));
     this.reveal();
     this.checkPit();
     this.endTurn(this.messages);
@@ -437,7 +437,8 @@ export class Game {
   }
 
   /** Trap door here: its floor, or -1.  Usable with the key for its decade (or the keys cheat). */
-  trapHere() { return this.floor > 0 ? this.dungeon.trapdoorFloor(this.x, this.y, this.floor) : -1; }
+  // 04C1:AC0C: any square without a ladder, town included, may hold one.
+  trapHere() { return this.dungeon.ladderDelta(this.x, this.y, this.floor) === 0 ? this.dungeon.trapdoorFloor(this.x, this.y, this.floor) : -1; }
   canUseTrap(t) { return t >= 0 && (!!this.player?.keys?.[Math.trunc(t / 10)] || this.cheats.keys); }
 
   /** 04C1:A791: what you learn on stepping onto a trap door. */
@@ -488,8 +489,8 @@ export class Game {
     const l = D.ladderDelta(this.x, this.y, f);
     if (l < 0) return "'U' TO GO UP";
     if (l > 0) return "'D' TO GO DOWN";
-    const t = D.trapdoorFloor(this.x, this.y, f);
-    if (t >= 0 && f > 0) return this.canUseTrap(t) ? "'K' TO USE TRAP DOOR" : `TRAP DOOR NEEDS KEY ${t}`;
+    const t = this.trapHere();
+    if (t >= 0) return this.canUseTrap(t) ? "'K' TO USE TRAP DOOR" : `TRAP DOOR NEEDS KEY ${t}`;
     return '';
   }
 }

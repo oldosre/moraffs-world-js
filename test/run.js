@@ -567,6 +567,11 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     g.x = spot[0]; g.y = spot[1]; const t = g.trapHere();
     assert.equal(g.trapDoor(), 'locked'); assert.equal(g.floor, 25);
     g.cheats.keys = true; assert.equal(g.trapDoor(), 'used'); assert.equal(g.floor, t);
+    const h = game(mk()); let town = null;
+    for (let y = 1; y < 109 && !town; y++) for (let x = 1; x < 79; x++)
+      if (h.dungeon.trapdoorFloor(x, y, 0) >= 0 && h.dungeon.ladderDelta(x, y, 0) === 0 && !h.dungeon.rock(x, y, 0)) { town = [x, y]; break; }
+    h.x = town[0]; h.y = town[1]; h.player.keys.fill(1);
+    const tt = h.trapHere(); assert.ok(tt >= 10); assert.equal(h.trapDoor(), 'used'); assert.equal(h.floor, tt);
     assert.ok(g.x >= 10 && g.x < 70 && g.y >= 10 && g.y < 100 && !g.dungeon.rock(g.x, g.y, t));
   });
   console.log(`${n} quest tests passed`);

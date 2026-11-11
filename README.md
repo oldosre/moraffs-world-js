@@ -158,7 +158,7 @@ one kind.
 v0.12 makes trap doors follow WORLD. Keys drop only from level drainers
 (14A8:D7EC): the key for the floor's decade, on floors 10 to 178, until you
 own it. Stepping onto a trap door tells you its number and whether you hold
-its key (04C1:A791); `K` drops you to that floor at a random open square
+its key (04C1:A791), in town as well as below; `K` drops you to that floor at a random open square
 10..69 across and 10..99 down (04C1:A6FA). A fifth cheat lets you use trap
 doors without keys.
 
