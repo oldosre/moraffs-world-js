@@ -493,7 +493,8 @@ export async function boot(canvas, status, filesOverride) {
   // ---- cheats (` key) ----
   const CHEATS = [['god', 'GOD MODE (MONSTERS CANNOT HURT YOU)'], ['ghost', 'WALK THROUGH WALLS AND MONSTERS'],
     ['float', 'FLOAT OVER HIDDEN PITS'], ['freeItems', 'USE MAGIC ITEMS WITHOUT HAVING THEM'],
-    ['keys', 'USE TRAP DOORS WITHOUT KEYS']];
+    ['keys', 'USE TRAP DOORS WITHOUT KEYS'], ['oneHit', 'F ALWAYS HITS AND KILLS'],
+    ['freeSpells', 'CAST ANY SPELL WITHOUT BOOK OR SP'], ['travel', 'NO DEPTH LIMIT ON RISE, SINK, SLOSHER']];
   function cheatMenu() {
     menu([['CHEATS', 6], ['PICK ONE TO TURN IT ON OR OFF.', 7]],
       CHEATS.map(([k, t]) => ({ text: `${game.cheats[k] ? 'ON ' : 'OFF'} ${t}`, color: game.cheats[k] ? 8 : 13 })), (n) => {
@@ -537,7 +538,7 @@ export async function boot(canvas, status, filesOverride) {
   }
   function bookEntry(cat) {
     const p = game.player;
-    return (i) => ({ text: `${SN()[cat][i]} (${Math.trunc(i / 3) + 1})`, ok: available(p, cat, i, SOURCE.BOOK), color: LEVEL_COLORS[Math.trunc(i / 3)] });
+    return (i) => ({ text: `${SN()[cat][i]} (${Math.trunc(i / 3) + 1})`, ok: game.canUse(cat, i, SOURCE.BOOK), color: LEVEL_COLORS[Math.trunc(i / 3)] });
   }
   function doCast(cat, i, source) {
     if (cat === CAT.PERMANENT && CREATE[i] && game.canUse(cat, i, source)) {
@@ -565,10 +566,10 @@ export async function boot(canvas, status, filesOverride) {
   function castMenu() {
     const p = game.player;
     menu([['WHICH KIND OF SPELL?', 8], [`SPELL POINTS: ${Math.floor(p.sp)} OF ${Math.floor(p.spMax)}`, 7]],
-      CAT_NAMES.map((n, c) => ({ text: `${n} SPELLS`, dim: !canReadBook(p.cls, c) })), (c) => {
-        if (!canReadBook(p.cls, c)) return message(['YOUR CLASS CANNOT READ', 'THAT KIND OF SPELLBOOK.']);
+      CAT_NAMES.map((n, c) => ({ text: `${n} SPELLS`, dim: !canReadBook(p.cls, c) && !game.cheats.freeSpells })), (c) => {
+        if (!canReadBook(p.cls, c) && !game.cheats.freeSpells) return message(['YOUR CLASS CANNOT READ', 'THAT KIND OF SPELLBOOK.']);
         spellGrid(`${CAT_NAMES[c]} SPELLS  -  SP ${Math.floor(p.sp)} OF ${Math.floor(p.spMax)}  -  COST IS LEVEL`, c, bookEntry(c), (i) => {
-          if (!available(p, c, i, SOURCE.BOOK)) return message(['YOU DO NOT KNOW THAT SPELL.']);
+          if (!game.canUse(c, i, SOURCE.BOOK)) return message(['YOU DO NOT KNOW THAT SPELL.']);
           doCast(c, i, SOURCE.BOOK);
         });
       });
@@ -709,7 +710,7 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === 'V') screen = 'stats';
         else if (k === 'L') dropMenu();
         else if (k === '1' || k === '2') game.effectsPage = Number(k);   // spells in effect, pages 1 and 2
-        else if (e.code === 'Backquote') cheatMenu();
+        else if (e.code === 'Backquote' && e.ctrlKey) cheatMenu();   // Ctrl+` or Ctrl+~
         else if (k === 'S') { if (saveNow()) game.say(`GAME SAVED TO SLOT ${slot}.`); }
         else if (k === 'Q') { if (saveNow()) { game = null; slot = -1; screen = 'slots'; notice = 'GAME SAVED.'; } }
         else return;

@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.14 — facing monsters, spell durations)
+## Status (v0.15 — floor limits, more cheats)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -80,7 +80,7 @@ armour, ring and body-armour bonuses feed the combat formulas.
 
 Keys: arrows / keypad move, `F` fight, `C` cast, `I` use item, `T` wait,
 `U` up / enter, `D` down, `W` weapons, `A` armour, `M` money, `P` pockets,
-`K` trap door, `Z` zoom, `X` whole-floor map, `V` view stats, `L` drop items, `1`/`2` spells in effect, `` ` `` cheats, `S` save, `Q` save and quit.
+`K` trap door, `Z` zoom, `X` whole-floor map, Ctrl+`` ` `` cheats, `V` view stats, `L` drop items, `1`/`2` spells in effect, `S` save, `Q` save and quit.
 
 v0.7 replaces the view, map and text drawing with transcriptions of WORLD's
 own 1024x768x256 code, checked pixel for pixel against the original running
@@ -125,7 +125,7 @@ lair (saved with the character) and turns up within seven squares of it.
 Slaying one grants its prize as in the original: body armour +9 / +25,
 gauntlet +12 / +50 (added to your hit score), ring of protection +15 / +50,
 and weapon orbs that make a weapon of your choice +25 and finally +100.
-Cheats are on the `` ` `` key and are saved with the game: god mode
+Cheats are on Ctrl+`` ` `` (or Ctrl+~) and are saved with the game: god mode
 (monster attacks, breath and drains cannot touch you, and poison or disease
 cost no attributes), walking through walls and monsters (you trade places
 with a monster), floating over hidden pits (the pit is still marked on
@@ -183,6 +183,14 @@ speed cannot be stacked. Preparation effects last until the inn; permanent
 spells for good. Pass wall asks for a direction and jumps you to the first
 open square 2 to 19 away (04C1:D195). `1` and `2` show the two
 spells-in-effect pages (04C1:7421) with the original's labels.
+
+v0.15 applies WORLD's depth limits: a down ladder never lands below floor
+201 (14A8:A514) and chutes never drop you below 180 (04C1:9E9A), so the
+game proper ends at 201 although deeper floors still exist. Three more
+cheats: F always hits and kills; any spell can be cast from the book with
+no spell points and regardless of class; and the rise, sink and plunge
+spells and the floor slosher ignore their depth limits. The cheat menu
+moved to Ctrl+`` ` ``.
 
 Not yet: spell help pages, carrying weight (fast move and invisibility
 are recorded but have no effect yet),

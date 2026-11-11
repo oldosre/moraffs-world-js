@@ -8,6 +8,9 @@
 
 export const MAP_W = 80, MAP_H = 110;
 export const CLASSIC_MAX_FLOOR = 250;
+// WORLD's own limits: a down ladder never lands below 201 (14A8:A514) and
+// chutes only drop to floors 180 and above it (04C1:9E9A).
+export const LADDER_FLOOR_MAX = 201, CHUTE_FLOOR_MAX = 180;
 export const RULES = { maxFloor: 250, ascendGate: 65, descendGate: 123, majorDescendMax: 75,
   digMaxFloor: 120, digReverseFloor: 124, digSplitFloor: 150, shallowDig: 16, digBudget: 130 };
 
@@ -79,7 +82,7 @@ export class Dungeon {
       if (landing === floor) return shaft - floor;
     }
     if (dungeonHash(x, y, floor, this.number, 31) === 1)
-      for (let l = floor + 1; l < floor + 3 && l <= RULES.maxFloor; l++)
+      for (let l = floor + 1; l < floor + 3 && l <= LADDER_FLOOR_MAX; l++)
         if (!this.rock(x, y, l)) return l - floor;
     return 0;
   }
@@ -101,7 +104,7 @@ export class Dungeon {
     const modulus = Math.max(20, 230 - Math.trunc(floor / 3));
     if (dungeonHash(x, y, floor, this.number, modulus) >= 5) return floor;
     const span = floor > 9 ? 5 : 3;
-    for (let t = floor + 1; t < floor + span && t <= RULES.maxFloor; t++)
+    for (let t = floor + 1; t < floor + span && t <= CHUTE_FLOOR_MAX; t++)
       if (!this.rock(x, y, t)) return t;
     return floor;
   }

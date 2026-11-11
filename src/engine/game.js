@@ -21,7 +21,8 @@ export class Game {
     // Cheats: god (monsters cannot harm you), ghost (walk through walls and
     // monsters), float (hidden pits do not drop you), freeItems (use any
     // magic item without owning or using it up).
-    this.cheats = { god: false, ghost: false, float: false, freeItems: false, keys: false, ...(ctx.cheats ?? {}) };
+    this.cheats = { god: false, ghost: false, float: false, freeItems: false, keys: false,
+      oneHit: false, freeSpells: false, travel: false, ...(ctx.cheats ?? {}) };
     this.monsterCache = new Map();
     this.combat = null; // last exchange {lines}
     this.dead = false;
@@ -162,7 +163,7 @@ export class Game {
     if (!a) { this.say('THERE IS NOTHING TO FIGHT.'); return; }
     const p = this.player, t = this.bestiary.types[a.m.type];
     const lines = [];
-    const dmg = playerAttack(this.rng, p, a.m, t, this.tables.weapons);
+    const dmg = this.cheats.oneHit ? Math.max(1, a.m.hp) : playerAttack(this.rng, p, a.m, t, this.tables.weapons);
     if (dmg <= 0) lines.push('YOU MISS.');
     else { a.m.hp -= dmg; lines.push(`YOU HIT FOR ${dmg}.`); }
     if (a.m.hp <= 0) this.kill(a.m, lines);
@@ -206,7 +207,7 @@ export class Game {
     if (cat === CAT.PERMANENT && (a || this.floor !== 0)) return { ok: false, lines: ['PERMANENT SPELLS TAKE A MONTH', 'AND MUST BE CAST IN TOWN.'] };
     if (cat === CAT.PREPARATION && a) return { ok: false, lines: ['NO TIME TO PREPARE IN BATTLE.'] };
     if (cat >= CAT.WIZARD && !a && needsMonster(cat, idx)) return { ok: false, lines: ['THERE IS NO MONSTER TO', 'CAST THAT SPELL ON.'] };
-    if (source === SOURCE.BOOK && p.sp < level) return { ok: false, lines: [`YOU NEED ${level} SPELL POINTS.`] };
+    if (source === SOURCE.BOOK && p.sp < level && !this.cheats.freeSpells) return { ok: false, lines: [`YOU NEED ${level} SPELL POINTS.`] };
     const lines = [`${name}!`];
     if (cat === CAT.PERMANENT) {
       const m = permanentEffect(p, idx, target);
@@ -265,10 +266,12 @@ export class Game {
   canUse(cat, idx, source) {
     const p = this.player;
     if (available(p, cat, idx, source)) return true;
+    if (source === SOURCE.BOOK) return this.cheats.freeSpells;   // cheat: every spell, any class
     return this.cheats.freeItems && source !== SOURCE.BOOK && !(p.cls === CLASS.FIGHTER && source !== SOURCE.PAPER);
   }
   pay(cat, idx, source) {
-    if (this.cheats.freeItems && source !== SOURCE.BOOK) { if (cat === CAT.PERMANENT) this.player.ageHours += 720; return; }
+    const free = source === SOURCE.BOOK ? this.cheats.freeSpells : this.cheats.freeItems;
+    if (free) { if (cat === CAT.PERMANENT) this.player.ageHours += 720; return; }
     payForCast(this.player, cat, idx, source);
   }
 
@@ -290,7 +293,7 @@ export class Game {
     const spend = () => { if (p.items[key] && !this.cheats.freeItems) p.items[key]--; };
     switch (key) {
       case 'slosher':
-        if (this.floor > RULES.majorDescendMax || this.floor >= RULES.maxFloor) return ['IT DOES NOT WORK THIS DEEP.'];
+        if ((!this.cheats.travel && this.floor > RULES.majorDescendMax) || this.floor >= RULES.maxFloor) return ['IT DOES NOT WORK THIS DEEP.'];
         this.changeFloor(this.floor + 1); this.relocate(); return ['YOU SINK THROUGH THE FLOOR', `TO FLOOR ${this.floor}.`];
       case 'healPotion': spend(); p.hp = p.hpMax; return ['YOU ARE FULLY HEALED.'];
       case 'seeingStone': spend(); this.visited.fill(1); this.pruneRock(this.visited, this.floor); return ['THE WHOLE FLOOR IS REVEALED', 'ON YOUR MAP. THE STONE CRUMBLES.'];

@@ -228,7 +228,8 @@ export function preparationEffect(rng, game, idx) {
   const p = game.player, e = p.eff, f = game.floor;
   const set = (k, v) => { if (e[k] < v) e[k] = v; };
   const move = (target) => { game.changeFloor(Math.max(0, Math.min(RULES.maxFloor, target))); game.relocate(); };
-  const vertOk = (down) => (down ? f < RULES.majorDescendMax : f > 0);
+  const free = !!game.cheats?.travel;   // cheat: depth no longer limits these
+  const vertOk = (down) => (free ? (down ? f < RULES.maxFloor : f > 0) : down ? f < RULES.majorDescendMax : f > 0);
   switch (idx) {
     case 0: set('armorPlus', 1); return 'ARMOR +1 UNTIL YOU REST.';
     case 1: set('wEnchantSpell', 1); return 'WEAPONS +1 UNTIL YOU REST.';
@@ -253,7 +254,7 @@ export function preparationEffect(rng, game, idx) {
     case 20: e.fastMove = 1; return 'YOUR FEET QUICKEN UNTIL YOU REST.';
     case 21: if (!e.superStr) { p.str += 10; e.superStr = 1; } return 'STRENGTH +10 UNTIL YOU REST.';
     case 22: set('wEnchantSpell', 5); return 'WEAPONS +5 UNTIL YOU REST.';
-    case 23: if (!vertOk(true)) return null; move(Math.min(f + 25, RULES.majorDescendMax)); return `YOU PLUNGE TO FLOOR ${game.floor}.`;
+    case 23: if (!vertOk(true)) return null; move(free ? f + 25 : Math.min(f + 25, RULES.majorDescendMax)); return `YOU PLUNGE TO FLOOR ${game.floor}.`;
     case 24: if (!e.superAgi) { p.agi += 10; e.superAgi = 1; } return 'DEXTERITY +10 UNTIL YOU REST.';
     case 25: p.poisoned = 0; return 'POISON CURED.';
     case 26: p.hp = p.hpMax; return 'ALL WOUNDS HEALED.';

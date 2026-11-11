@@ -523,7 +523,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     g.cheats.freeItems = true; p.items.healPotion = 0; p.hp = 1;
     assert.ok(g.useItem('healPotion')); assert.equal(p.hp, p.hpMax); assert.equal(p.items.healPotion, 0);
     const h = res(ser(g), files, { rng: new Rng(1), bestiary: best, tables });
-    assert.deepEqual(h.cheats, { god: true, ghost: true, float: false, freeItems: true, keys: false });
+    assert.deepEqual(h.cheats, { god: true, ghost: true, float: false, freeItems: true, keys: false, oneHit: false, freeSpells: false, travel: false });
   });
   t5('the gauntlet adds to the player\'s hit score', () => {
     const w = readWeapons(exe), p = { level: 1, str: 1, luck: 1, combatBonus: 0, weapon: 0, gauntlet: 0, eff: {} };
@@ -612,6 +612,29 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     assert.equal(g.selectTarget().m, m1);
     assert.equal(g.step(d2), 'face'); assert.equal(g.x, x); assert.equal(g.adjacent().m, m2); assert.equal(g.adjacent().dir, d2);
     g.monsters = [m1]; assert.equal(g.selectTarget().m, m1); assert.equal(g.facing, d1);
+  });
+  t5('ladders stop at 201 and chutes at 180', () => {
+    const g = game(mk()); const D = g.dungeon;
+    for (let f = 175; f < 230; f++) for (let y = 0; y < 110; y++) for (let x = 0; x < 80; x++) {
+      const l = D.ladderDelta(x, y, f); if (l > 0) assert.ok(f + l <= 201, `ladder ${f}->${f + l}`);
+      const t = D.pitfallTarget(x, y, f); if (t !== f) assert.ok(t <= 180, `chute ${f}->${t}`);
+    }
+  });
+  t5('cheats: one-hit kills, free spells, unlimited rise and sink', () => {
+    const p = mk(), g = game(p); g.changeFloor(30);
+    g.cheats.oneHit = true;
+    const m = g.monsters.find((q) => [0, 1, 2, 3].some((d) => g.dungeon.between(q.x, q.y, q.x + [0, 0, -1, 1][d], q.y + [-1, 1, 0, 0][d], 30) === 3));
+    const d = [0, 1, 2, 3].find((d) => g.dungeon.between(m.x, m.y, m.x + [0, 0, -1, 1][d], m.y + [-1, 1, 0, 0][d], 30) === 3);
+    g.monsters = [m]; m.hp = m.maxHp = 30000; g.x = m.x + [0, 0, -1, 1][d]; g.y = m.y + [-1, 1, 0, 0][d]; g.facing = [1, 0, 3, 2][d];
+    g.fight(); assert.equal(g.monsters.length, 0); g.loot = null;
+    const S2 = { BOOK: 0 };
+    p.sp = 0; p.cls = 0;
+    assert.ok(!g.canUse(2, 4, S2.BOOK)); g.cheats.freeSpells = true; assert.ok(g.canUse(2, 4, S2.BOOK));
+    const names = exeMod.readSpellNames(exe); const r = g.cast(2, 4, S2.BOOK, names); assert.ok(r.ok); assert.equal(p.sp, 0);
+    g.changeFloor(100); p.spells[1].fill(1);
+    assert.ok(!g.cast(1, 11, S2.BOOK, names).ok || g.floor === 100);
+    g.cheats.travel = true; assert.ok(g.cast(1, 11, S2.BOOK, names).ok); assert.equal(g.floor, 101);
+    p.items.slosher = 1; g.useItem('slosher'); assert.equal(g.floor, 102);
   });
   console.log(`${n} quest tests passed`);
 }
