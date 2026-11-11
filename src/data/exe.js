@@ -139,6 +139,15 @@ export function readStatsText(exe) {
     classes: Array.from({ length: 7 }, (_, i) => s(exe.u16(0x118d + 2 * i))),
     sexes: Array.from({ length: 2 }, (_, i) => s(exe.u16(0x119b + 2 * i))),
     go: [0x3252, 0x325b, 0x3242, 0x324a].map(s),   // north, south, west, east
+    // 04C1:A093: the "fighting the monster" note
+    // 04C1:7421: the two "spells in effect" pages (labels only)
+    effects: Object.fromEntries(Object.entries({
+      wPlus: 0x2a41, aPlus: 0x2a50, feather: 0x2a5d, invisible: 0x2a65, fastMove: 0x2a72, strPrep: 0x2a7e,
+      agiPrep: 0x2a8e, superStr: 0x2a9d, superAgi: 0x2aac, battleStr: 0x2aba, battleSpd: 0x2aca,
+      protect: 0x2ad7, power: 0x2ae7, slow: 0x2af5, hold: 0x2b02, stop: 0x2b0f, rPoison: 0x2b1c,
+      rDisease: 0x2b2a, rDrain: 0x2b39, rCold: 0x2b46, rFire: 0x2b50,
+    }).map(([k, o]) => [k, s(o)])),
+    fighting: s(0x2eeb), inView: [0x2f22, 0x2f30, 0x2f08, 0x2f15].map(s), view: s(0x2e0e), mtype: s(0x2f3e),
   };
 }
 

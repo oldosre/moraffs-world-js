@@ -1,2 +1,2 @@
 // Shown beside the save buttons so a stale cached copy is easy to spot.
-export const VERSION = '0.13.2';
+export const VERSION = '0.14.0';

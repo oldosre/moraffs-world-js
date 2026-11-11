@@ -1,7 +1,7 @@
 // Town services on floor 0 (classic rules after the MIT native port's
 // reconstruction of WORLD's store, temple, bank and inn).
 import { CLASS, experienceForLevel } from './character.js';
-import { clearTownEffects } from './spells.js';
+import { clearTownEffects, clearBattleEffects } from './spells.js';
 
 export function spend(p, price) {
   if (p.jewels < price) return false;
@@ -68,7 +68,7 @@ export const INN_PRICE = 10;
 export function innRest(rng, p) {
   if (!spend(p, INN_PRICE)) return -1;
   p.ageHours += 8;
-  if (p.eff) clearTownEffects(p);
+  if (p.eff) { clearBattleEffects(p); clearTownEffects(p); }   // 04C1:36CF
   let gained = 0;
   // 04C1:5AE2 gates on xp > f(level); 5B41 then climbs while f(level) <= xp.
   if (p.xp > experienceForLevel(p.level)) while (p.level < 999 && p.xp >= experienceForLevel(p.level)) {

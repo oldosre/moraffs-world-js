@@ -134,6 +134,12 @@ export async function boot(canvas, status, filesOverride) {
       sf.fit(video, 0x48c, y, 0x63f, 0, green, 8);
       sf.fit(video, 0x48c, y, 0x63f, 0, yellow, 4);
     });
+    // 04C1:A08F: while you face a monster, say which view it is in and what it is.
+    const foe = game.cheats?.ghost ? null : game.adjacent();
+    if (foe) {
+      const T = A.statsText;
+      game.note = [T.fighting, T.inView[foe.dir] + T.view, T.mtype + A.bestiary.types[foe.m.type].name];
+    } else game.note = null;
     const hint = game.hint >= 0 ? A.hints[game.hint] : null;
     if (hint) {
       // 04C1:216B: eight orange lines from y 0x28, long ones fitted to 0x29E.
@@ -141,6 +147,26 @@ export async function boot(canvas, status, filesOverride) {
         if (line.length > 26) sf.fit(video, 0, 0x28 + i * 0x32, 0x29e, 0, line, 5);
         else D(0, 0x28 + i * 0x32, line, 5);
       });
+    } else if (game.effectsPage) {
+      // 04C1:7421: each active effect on its own fixed row (colour, y).
+      const p = game.player, e = p.eff ?? {}, L = A.statsText.effects, a = game.target;
+      const rows = game.effectsPage === 1 ? [
+        [e.wEnchantSpell > 0, L.wPlus + e.wEnchantSpell, 3, 0], [e.armorPlus > 0, L.aPlus + e.armorPlus, 3, 0x26],
+        [e.feather > 0, L.feather, 7, 0x4c], [e.invisible > 0, L.invisible, 7, 0x72], [e.fastMove > 0, L.fastMove, 7, 0x98],
+        [e.strBonus > 0, L.strPrep, 6, 0xbe], [e.agiBonus > 0, L.agiPrep, 6, 0xe4], [e.superStr > 0, L.superStr, 6, 0x10a],
+        [e.superAgi > 0, L.superAgi, 6, 0x130], [e.battleStr > 0, L.battleStr, 3, 0x156], [e.battleSpd > 0, L.battleSpd, 3, 0x17c],
+      ] : [
+        [e.protect > 0, L.protect + e.protect, 5, 0], [e.power > 0, L.power + e.power, 5, 0x26], [e.slow > 0, L.slow, 7, 0x4c],
+        [a?.held > 0, L.hold, 7, 0x72], [a?.asleep > 0, L.stop, 7, 0x98], [e.rPoison > 0, L.rPoison, 6, 0xbe],
+        [e.rDisease > 0, L.rDisease, 6, 0xe4], [e.rDrain > 0, L.rDrain, 6, 0x10a], [e.rCold > 0, L.rCold, 6, 0x130],
+        [e.rFire > 0, L.rFire, 6, 0x17c],
+      ];
+      for (const [on, text, c, y] of rows) if (on) D(0, y, text, c);
+    } else if (game.note) {
+      // 04C1:A08F: three white lines from y 0x28; the type line is fitted to 0x2D0.
+      D(0, 0x28, game.note[0], 15); D(0, 0x50, game.note[1], 15);
+      sf.fit(video, 0, 0x78, 0x2d0, 0, game.note[2], 15);
+      game.messages.slice(0, 6).forEach((line, i) => D(0, 0xa0 + i * 40, line, 15, 0, 0x2d0));
     } else game.messages.forEach((line, i) => D(0, i * 40, line, 15, 0, 0x2d0));
     const p = game.player;
     const xp = Math.trunc(p.xp ?? p.exp ?? 0);
@@ -529,6 +555,11 @@ export async function boot(canvas, status, filesOverride) {
     }
     ui = null;
     const r = game.cast(cat, i, source, SN());
+    if (r.needDir) {
+      // 04C1:D195: pass wall asks which way.
+      return menu([['PASS WALL: WHICH WAY?', 4]], ['NORTH (UP)', 'SOUTH (DOWN)', 'EAST (RIGHT)', 'WEST (LEFT)'].map((text) => ({ text })),
+        (n) => { ui = null; afterAction(game.cast(cat, i, source, SN(), [0, 1, 3, 2][n]).lines); });
+    }
     afterAction(r.lines);
   }
   function castMenu() {
@@ -656,6 +687,7 @@ export async function boot(canvas, status, filesOverride) {
       case 'explore':
         if (ui) { uiKey(k); break; }
         game.hint = -1;   // a hint stays up until the next command
+        game.effectsPage = 0;
         if (e.code in moves) game.step(moves[e.code]);
         else if (k === 'F') { game.fight(); if (game.loot) { const ev = game.loot; game.loot = null; showLoot(ev); } }
         else if (k === 'M') moneyView();
@@ -676,10 +708,12 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === 'X') screen = 'map';
         else if (k === 'V') screen = 'stats';
         else if (k === 'L') dropMenu();
+        else if (k === '1' || k === '2') game.effectsPage = Number(k);   // spells in effect, pages 1 and 2
         else if (e.code === 'Backquote') cheatMenu();
         else if (k === 'S') { if (saveNow()) game.say(`GAME SAVED TO SLOT ${slot}.`); }
         else if (k === 'Q') { if (saveNow()) { game = null; slot = -1; screen = 'slots'; notice = 'GAME SAVED.'; } }
         else return;
+        if (game && !game.dead && !game.cheats.ghost) game.selectTarget();   // 04C1:AC9C, once per command
         if (game?.dead) onDeath();
         else if (game && (k === 'U' || k === 'D') && game.messages[0]?.match(/^(CLIMBED|DESCENDED)/)) saveNow();
         break;

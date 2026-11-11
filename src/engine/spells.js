@@ -36,6 +36,11 @@ const PRIEST = [
 ];
 export const POWER_DIE = [0, 129, 199, 399];
 
+/** Battle spells that act on the monster you face; the rest work on you, monster or not. */
+const ON_MONSTER = new Set(['sleep', 'scale', 'fixed', 'multi', 'range', 'goAway', 'hold', 'drain', 'autokill']);
+export const needsMonster = (cat, idx) => ON_MONSTER.has((cat === CAT.WIZARD ? WIZ : PRIEST)[idx].type);
+export const isPassWall = (cat, idx) => cat >= CAT.WIZARD && (cat === CAT.WIZARD ? WIZ : PRIEST)[idx].type === 'passWall';
+
 export function newEffects() {
   return { battleStr: 0, battleSpd: 0, slow: 0, power: 0, powerTurns: 0, protect: 0, protectTurns: 0,
     rPoison: 0, rDisease: 0, rCold: 0, rFire: 0, rDrain: 0,
@@ -52,6 +57,12 @@ export function upgradeMagic(p) {
   p.wEnchant ??= new Array(8).fill(0);
   p.aEnchant ??= new Array(7).fill(0);
   p.ringProt ??= 0; p.antimagic ??= 0; p.bodyArmor ??= 0;
+  // v0.14: battle strength/speed no longer stack; remember what was given.
+  const e = p.eff;
+  e.strGiven ??= e.battleStr ? Math.ceil(e.battleStr / 60) * 7 : 0;
+  e.agiGiven ??= e.battleSpd ? Math.ceil(e.battleSpd / 60) * 7 : 0;
+  if (e.battleStr > 60) e.battleStr = 60;
+  if (e.battleSpd > 60) e.battleSpd = 60;
   return p;
 }
 
@@ -80,11 +91,14 @@ export function available(p, cat, idx, source) {
   return inv[cat][idx] > 0;
 }
 
-// ---- per-action effect lifecycle ----
+// ---- per-move effect lifecycle ----
+// 04C1:81CD counts battle effects down by one for every step or wait
+// (04C1:7E4F); fighting and casting do not use them up.  Battle strength
+// and speed take their +7 back when they run out.
 export function tickEffects(p, god = false) {
   const e = p.eff;
-  if (e.battleStr && --e.battleStr % 60 === 0) p.str = Math.max(0, p.str - 7);
-  if (e.battleSpd && --e.battleSpd % 60 === 0) p.agi = Math.max(0, p.agi - 7);
+  if (e.battleStr > 0 && --e.battleStr === 0) { p.str = Math.max(0, p.str - (e.strGiven ?? 7)); e.strGiven = 0; }
+  if (e.battleSpd > 0 && --e.battleSpd === 0) { p.agi = Math.max(0, p.agi - (e.agiGiven ?? 7)); e.agiGiven = 0; }
   if (e.slow) e.slow--;
   if (e.powerTurns && --e.powerTurns === 0) e.power = 0;
   if (e.protectTurns && --e.protectTurns === 0) e.protect = 0;
@@ -94,10 +108,11 @@ export function tickEffects(p, god = false) {
   if (p.hp > 0 && p.items?.regenRing && p.hp < p.hpMax) p.hp = Math.min(p.hpMax, p.hp + p.items.regenRing);
 }
 
+/** 04C1:86B9: battle spells end when you take a ladder or rest at the inn. */
 export function clearBattleEffects(p) {
   const e = p.eff;
-  if (e.battleStr) { p.str = Math.max(0, p.str - Math.ceil(e.battleStr / 60) * 7); e.battleStr = 0; }
-  if (e.battleSpd) { p.agi = Math.max(0, p.agi - Math.ceil(e.battleSpd / 60) * 7); e.battleSpd = 0; }
+  if (e.battleStr) { p.str = Math.max(0, p.str - (e.strGiven ?? 7)); e.battleStr = 0; e.strGiven = 0; }
+  if (e.battleSpd) { p.agi = Math.max(0, p.agi - (e.agiGiven ?? 7)); e.battleSpd = 0; e.agiGiven = 0; }
   Object.assign(e, { slow: 0, power: 0, powerTurns: 0, protect: 0, protectTurns: 0, rPoison: 0, rDisease: 0, rCold: 0, rFire: 0, rDrain: 0 });
 }
 
@@ -112,7 +127,12 @@ export function clearTownEffects(p) {
   if (e.superAgi) { p.agi = Math.max(0, p.agi - 10); e.superAgi = 0; }
 }
 
-const stack = (p, stat, key) => { p[stat] += 7; p.eff[key] += 60; };
+// 04C1:CB43 / CB6D / CB97: a 60-move +7 that cannot be renewed while it lasts.
+const boost = (p, stat, key, given) => {
+  if (p.eff[key] > 0) return false;
+  p.eff[key] = 60; p[stat] += 7; p.eff[given] = 7; return true;
+};
+const ALREADY = { kind: 'fail', msg: 'THAT SPELL IS ALREADY IN EFFECT.' };
 const add60 = (e, k) => { e[k] = Math.min(0xffff, e[k] + 60); };
 
 function healRandom(rng, p, lo, hi) {
@@ -124,7 +144,7 @@ function healRandom(rng, p, lo, hi) {
 /** Battle spell. Returns {kind:'damage', amount} | {kind:'kill'} | {kind:'effect', msg} | {kind:'fail', msg} | {kind:'escape'}. */
 export function battleEffect(rng, game, cat, idx, mon, type) {
   const p = game.player, e = p.eff, s = (cat === CAT.WIZARD ? WIZ : PRIEST)[idx];
-  const immune = type.imm >= 100;
+  const immune = (type?.imm ?? 0) >= 100;
   switch (s.type) {
     case 'sleep':
       if (immune || mon.level > p.level * 2) return { kind: 'fail', msg: 'THE MONSTER RESISTS.' };
@@ -149,16 +169,21 @@ export function battleEffect(rng, game, cat, idx, mon, type) {
       const pScore = rng.next() % (p.level + pm + 1);
       return pScore >= mScore ? { kind: 'kill' } : { kind: 'fail', msg: 'THE MONSTER RESISTS.' };
     }
-    case 'str': stack(p, 'str', 'battleStr'); return { kind: 'effect', msg: 'YOUR STRENGTH SURGES.' };
-    case 'spd': stack(p, 'agi', 'battleSpd'); return { kind: 'effect', msg: 'YOU MOVE FASTER.' };
-    case 'strSpd': stack(p, 'str', 'battleStr'); stack(p, 'agi', 'battleSpd'); return { kind: 'effect', msg: 'STRENGTH AND SPEED SURGE.' };
-    case 'slow': add60(e, 'slow'); return { kind: 'effect', msg: 'THE MONSTER SLOWS DOWN.' };
+    case 'str': return boost(p, 'str', 'battleStr', 'strGiven') ? { kind: 'effect', msg: 'YOUR STRENGTH SURGES FOR 60 MOVES.' } : ALREADY;
+    case 'spd': return boost(p, 'agi', 'battleSpd', 'agiGiven') ? { kind: 'effect', msg: 'YOU MOVE FASTER FOR 60 MOVES.' } : ALREADY;
+    case 'strSpd': {
+      if (e.battleStr > 0 && e.battleSpd > 0) return ALREADY;
+      const a = boost(p, 'str', 'battleStr', 'strGiven'), b = boost(p, 'agi', 'battleSpd', 'agiGiven');
+      return a || b ? { kind: 'effect', msg: 'STRENGTH AND SPEED SURGE.' } : ALREADY;
+    }
+    case 'slow': e.slow = 60; return { kind: 'effect', msg: 'YOUR ENEMIES SLOW DOWN FOR 60 MOVES.' };
     case 'protect':
       if (e.protect === s.a) add60(e, 'protectTurns'); else { e.protect = s.a; e.protectTurns = 60; }
       return { kind: 'effect', msg: `PROTECTION +${s.a} SURROUNDS YOU.` };
     case 'rPoison': case 'rDisease': case 'rCold': case 'rFire': case 'rDrain':
       add60(e, s.type); return { kind: 'effect', msg: 'YOU FEEL RESISTANT.' };
-    case 'passWall': case 'relocate': return { kind: 'escape' };
+    case 'relocate': return { kind: 'escape' };
+    case 'passWall': return { kind: 'passWall' };
     case 'heal': { const b = p.hp; p.hp = Math.min(p.hpMax, p.hp + s.a); return { kind: 'effect', msg: `${p.hp - b} HEALTH POINTS RESTORED.` }; }
     case 'healAll': p.hp = p.hpMax; return { kind: 'effect', msg: 'ALL WOUNDS HEALED.' };
     case 'power':

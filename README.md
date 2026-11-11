@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.13 — kill experience)
+## Status (v0.14 — facing monsters, spell durations)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -80,7 +80,7 @@ armour, ring and body-armour bonuses feed the combat formulas.
 
 Keys: arrows / keypad move, `F` fight, `C` cast, `I` use item, `T` wait,
 `U` up / enter, `D` down, `W` weapons, `A` armour, `M` money, `P` pockets,
-`K` trap door, `Z` zoom, `X` whole-floor map, `V` view stats, `L` drop items, `` ` `` cheats, `S` save, `Q` save and quit.
+`K` trap door, `Z` zoom, `X` whole-floor map, `V` view stats, `L` drop items, `1`/`2` spells in effect, `` ` `` cheats, `S` save, `Q` save and quit.
 
 v0.7 replaces the view, map and text drawing with transcriptions of WORLD's
 own 1024x768x256 code, checked pixel for pixel against the original running
@@ -168,6 +168,21 @@ multiplier read from the monster table (-1 means no experience). A level-130
 monster with multiplier 0 is worth 2,435,759,984,643, the figure DOSBox
 shows. The monster strip prints the value as the original does, with its
 label shortening below floors 10, 40 and 80.
+
+v0.14 follows WORLD's facing rules (04C1:9ED9): you fight the monster in
+the direction you face; an arrow toward another neighbouring monster turns
+you to it, and when the one you face is gone you turn to the next. While
+you face a monster the message area says which view it is in and what it
+is (04C1:A08F). A newly faced monster usually waits a moment before its
+first blow. Battle spells that work on you (strength, speed, protection,
+power, resistances, slow monster, relocate, pass wall, healing) can be cast
+with no monster present; the ones aimed at a monster still need one. Battle
+effects last 60 moves (04C1:7E4F counts steps and waits, not swings or
+casts), end when you take a ladder or rest at the inn, and strength and
+speed cannot be stacked. Preparation effects last until the inn; permanent
+spells for good. Pass wall asks for a direction and jumps you to the first
+open square 2 to 19 away (04C1:D195). `1` and `2` show the two
+spells-in-effect pages (04C1:7421) with the original's labels.
 
 Not yet: spell help pages, carrying weight (fast move and invisibility
 are recorded but have no effect yet),

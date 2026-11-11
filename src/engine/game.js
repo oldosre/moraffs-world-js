@@ -4,7 +4,7 @@ import { generateFloor, advanceMonsters, placeDragon } from './monsters.js';
 import { playerAttack, monsterTurn } from './combat.js';
 import { questStep, slayDragon, upgradeQuest, dragonFor, QUEST_FIRST, QUEST_FLOORS } from './quest.js';
 import { rollTreasure } from './loot.js';
-import { tickEffects, clearBattleEffects, battleEffect, preparationEffect, permanentEffect, payForCast, available, CAT, SOURCE, PILL_EFFECT } from './spells.js';
+import { tickEffects, clearBattleEffects, battleEffect, preparationEffect, permanentEffect, payForCast, available, needsMonster, CAT, SOURCE, PILL_EFFECT } from './spells.js';
 import { PILLS } from './loot.js';
 import { CLASS } from './character.js';
 import { moveCost } from './weight.js';
@@ -55,14 +55,51 @@ export class Game {
   monsterAt(x, y) { return this.monsters.find((m) => m.x === x && m.y === y) ?? null; }
 
   /** Monster in an orthogonal neighbour reachable through an open edge (WORLD func_0C970). */
-  adjacent() {
-    for (let d = 0; d < 4; d++) {
-      const x = this.x + DX[d], y = this.y + DY[d];
-      if (this.dungeon.between(this.x, this.y, x, y, this.floor) !== 3) continue;
-      const m = this.monsterAt(x, y);
-      if (m) return { m, dir: d };
+  /** The monster in direction d, if the edge between is open (04C1:7D60). */
+  monsterInDir(d) {
+    const x = this.x + DX[d], y = this.y + DY[d];
+    if (this.dungeon.between(this.x, this.y, x, y, this.floor) !== 3) return null;
+    return this.monsterAt(x, y);
+  }
+
+  /**
+   * 04C1:9ED9: keep fighting the monster you face; with none there, turn to
+   * the next direction that has one.  A newly faced monster gets an opening
+   * delay of random(agility) (two times in three, or always while you are
+   * invisible and it fails to notice you).
+   */
+  selectTarget() {
+    if (this.facing === undefined) this.facing = 0;
+    let m = this.floor > 0 || this.monsters.length ? this.monsterInDir(this.facing) : null;
+    if (!m) {
+      this.announced = -1;
+      for (let i = 0; i < 3 && !m; i++) { this.facing = (this.facing + 1) % 4; m = this.monsterInDir(this.facing); }
+      if (!m) this.facing = (this.facing + 1) % 4;
     }
-    return null;
+    if (m !== (this.target ?? null)) {
+      this.target = m;
+      const p = this.player;
+      if (m && p) {
+        const f = this.floor, invis = p.eff?.invisible > 0;
+        if (this.rng.scaled(3) !== 0 || (invis && this.rng.scaled(f + Math.trunc(f / 2)) > p.level)) m.timer = this.rng.scaled(p.agi);
+      }
+    }
+    return m ? { m, dir: this.facing } : null;
+  }
+
+  /** The monster being fought, or null. */
+  adjacent() {
+    this.facing ??= 0;
+    const m = this.monsterInDir(this.facing);
+    return m ? { m, dir: this.facing } : this.selectTarget();
+  }
+
+  /** 04C1:A002: true once each time the faced monster's direction changes, to announce it. */
+  announceDue() {
+    const a = this.selectTarget();
+    if (!a || this.facing === this.announced) return null;
+    this.announced = this.facing;
+    return a;
   }
 
   turn() { if (this.bestiary && this.floor > 0) advanceMonsters(this.rng, this); }
@@ -130,7 +167,6 @@ export class Game {
     else { a.m.hp -= dmg; lines.push(`YOU HIT FOR ${dmg}.`); }
     if (a.m.hp <= 0) this.kill(a.m, lines);
     this.swingTime(lines);
-    tickEffects(p, this.cheats.god);
     this.messages = lines;
   }
 
@@ -139,7 +175,6 @@ export class Game {
     const i = this.monsters.indexOf(m);
     if (i >= 0) this.monsters.splice(i, 1);
     this.loot = rollTreasure(this.rng, this.player, m, t, this.floor, this.tables.armor);
-    clearBattleEffects(this.player);
     lines.push(`THE ${t.name} IS DEAD!`);
     // 14A8:DBCC: a quest dragon's prize follows the ordinary treasure.
     const step = questStep(m.type);
@@ -170,7 +205,7 @@ export class Game {
     if (!this.canUse(cat, idx, source)) return { ok: false, lines: ['YOU CANNOT USE THAT SPELL.'] };
     if (cat === CAT.PERMANENT && (a || this.floor !== 0)) return { ok: false, lines: ['PERMANENT SPELLS TAKE A MONTH', 'AND MUST BE CAST IN TOWN.'] };
     if (cat === CAT.PREPARATION && a) return { ok: false, lines: ['NO TIME TO PREPARE IN BATTLE.'] };
-    if (cat >= CAT.WIZARD && !a) return { ok: false, lines: ['BATTLE SPELLS NEED A MONSTER.'] };
+    if (cat >= CAT.WIZARD && !a && needsMonster(cat, idx)) return { ok: false, lines: ['THERE IS NO MONSTER TO', 'CAST THAT SPELL ON.'] };
     if (source === SOURCE.BOOK && p.sp < level) return { ok: false, lines: [`YOU NEED ${level} SPELL POINTS.`] };
     const lines = [`${name}!`];
     if (cat === CAT.PERMANENT) {
@@ -182,26 +217,48 @@ export class Game {
       const m = preparationEffect(this.rng, this, idx);
       if (!m) return { ok: false, lines: ['THAT CANNOT WORK HERE.'] };
       const f0 = this.floor;
-      this.pay(cat, idx, source); lines.push(m); tickEffects(p, this.cheats.god);
+      this.pay(cat, idx, source); lines.push(m);
       this.castTime(this.floor !== f0 ? 1 : 100, lines);
       if (p.hp <= 0) this.dead = true;
       this.messages = lines; return { ok: true, lines };
     }
+    const t = a ? this.bestiary.types[a.m.type] : null;
+    const r = battleEffect(this.rng, this, cat, idx, a?.m ?? null, t);
+    if (r.kind === 'passWall') {
+      // 04C1:D195: jump 2..19 squares the chosen way to the first open square.
+      if (target === undefined || target === null) return { ok: false, needDir: true, lines: [] };
+      const to = this.passWallTarget(target);
+      if (!to) return { ok: false, lines: ['THE SPELL FINDS NO OPEN', 'SQUARE THAT WAY.'] };
+      this.pay(cat, idx, source);
+      this.x = to[0]; this.y = to[1]; this.mapOrigin = null; this.reveal();
+      lines.push('YOU PASS THROUGH THE WALLS.');
+      this.castTime(10, lines);
+      if (p.hp <= 0) this.dead = true;
+      this.messages = lines;
+      return { ok: true, lines };
+    }
+    if (r.kind === 'fail' && r.msg === 'THAT SPELL IS ALREADY IN EFFECT.') return { ok: false, lines: [r.msg] };
     this.pay(cat, idx, source);
-    const t = this.bestiary.types[a.m.type];
-    const r = battleEffect(this.rng, this, cat, idx, a.m, t);
     if (r.kind === 'damage') {
       a.m.hp -= r.amount; lines.push(`IT DOES ${r.amount} POINTS.`);
       if (a.m.hp <= 0) this.kill(a.m, lines);
     } else if (r.kind === 'kill') this.kill(a.m, lines);
-    else if (r.kind === 'banish') { this.banish(a.m); clearBattleEffects(p); lines.push('THE MONSTER VANISHES.'); }
-    else if (r.kind === 'escape') { this.relocate(); clearBattleEffects(p); lines.push('YOU SLIP AWAY.'); }
+    else if (r.kind === 'banish') { this.banish(a.m); lines.push('THE MONSTER VANISHES.'); }
+    else if (r.kind === 'escape') { this.relocate(); lines.push('YOU SLIP AWAY.'); }
     else lines.push(r.msg);
     this.castTime(10, lines);
-    tickEffects(p, this.cheats.god);
     if (p.hp <= 0) this.dead = true;
     this.messages = lines;
     return { ok: true, lines };
+  }
+
+  passWallTarget(d) {
+    for (let s = 2; s < 20; s++) {
+      const x = this.x + DX[d] * s, y = this.y + DY[d] * s;
+      if (x < 0 || x >= MAP_W || y < 0 || y >= MAP_H) continue;
+      if (!this.dungeon.rock(x, y, this.floor) && !this.monsterAt(x, y)) return [x, y];
+    }
+    return null;
   }
 
   /** Spell availability, widened by the free-items cheat for scrolls, wands and papers. */
@@ -373,6 +430,7 @@ export class Game {
     f = Math.max(0, Math.min(RULES.maxFloor, f));
     if (f === this.floor) return false;
     this.floor = f;
+    this.target = null; this.announced = -1;
     this.loadMonsters();
     this.hint = this.floorHint(f);
     if (this.dungeon.rock(this.x, this.y, f) || this.monsterAt(this.x, this.y)) this.relocate();
@@ -381,6 +439,7 @@ export class Game {
   }
 
   step(dir) {
+    if (!this.cheats.ghost) this.facing = dir;
     const nx = this.x + DX[dir], ny = this.y + DY[dir];
     if (nx < 0 || nx >= MAP_W || ny < 0 || ny >= MAP_H) { this.say('THE EDGE OF THE MAP.'); return 'blocked'; }
     let e = this.dungeon.between(this.x, this.y, nx, ny, this.floor);
@@ -396,7 +455,9 @@ export class Game {
     }
     if (e === 0) { this.say('A SOLID WALL.'); return 'blocked'; }
     if (this.monsterAt(nx, ny)) {
-      this.say(e === 3 ? 'SOMETHING BLOCKS THE WAY. HIT F TO FIGHT.' : e === 2 ? 'THE SECRET DOOR IS JAMMED.' : 'THE DOOR IS JAMMED.');
+      // 04C1:BD7C: the arrow turns you toward that monster; it becomes your opponent.
+      if (e === 3) { this.facing = dir; this.messages = []; this.selectTarget(); return 'face'; }
+      this.say(e === 2 ? 'THE SECRET DOOR IS JAMMED.' : 'THE DOOR IS JAMMED.');
       return 'blocked';
     }
     this.x = nx; this.y = ny;
@@ -426,13 +487,13 @@ export class Game {
     const D = this.dungeon, shop = D.shopType(this.x, this.y, this.floor);
     if (shop) return shop;
     const l = D.ladderDelta(this.x, this.y, this.floor);
-    if (l < 0) { this.changeFloor(this.floor + l); this.say(`CLIMBED TO FLOOR ${this.floor}.`); }
+    if (l < 0) { if (this.player?.eff) clearBattleEffects(this.player); this.changeFloor(this.floor + l); this.say(`CLIMBED TO FLOOR ${this.floor}.`); }
     else this.say('NO LADDER UP HERE.');
   }
 
   down() {
     const l = this.dungeon.ladderDelta(this.x, this.y, this.floor);
-    if (l > 0) { this.changeFloor(this.floor + l); this.say(`DESCENDED TO FLOOR ${this.floor}.`); }
+    if (l > 0) { if (this.player?.eff) clearBattleEffects(this.player); this.changeFloor(this.floor + l); this.say(`DESCENDED TO FLOOR ${this.floor}.`); }
     else this.say('NO LADDER DOWN HERE.');
   }
 

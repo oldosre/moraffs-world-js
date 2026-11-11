@@ -384,7 +384,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     g.changeFloor(5);
     for (const m of g.monsters) for (let d = 0; d < 4; d++) {
       const x = m.x - [0, 0, -1, 1][d], y = m.y - [-1, 1, 0, 0][d];
-      if (!D.rock(x, y, 5) && !g.monsterAt(x, y) && D.between(x, y, m.x, m.y, 5) === 3) { g.x = x; g.y = y; return { g, p, m }; }
+      if (!D.rock(x, y, 5) && !g.monsterAt(x, y) && D.between(x, y, m.x, m.y, 5) === 3) { g.x = x; g.y = y; g.facing = d; return { g, p, m }; }
     }
   };
   t5('battle damage spell costs its level in SP and hurts the monster', () => {
@@ -426,6 +426,28 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     assert.equal(p.eff.protect, 1);
     for (let i = 0; i < 70; i++) S.tickEffects(p);
     assert.equal(p.eff.protect, 0);
+  });
+  t5('self spells work with no monster, last 60 moves, and end on a ladder', () => {
+    const { g, p } = fightGame(3, 5);
+    g.monsters = []; g.facing = 0;
+    const W = S.CAT.WIZARD; p.spells[W].fill(1); p.sp = p.spMax = 999;
+    const str0 = p.str, sp0 = p.sp;
+    assert.ok(!g.cast(W, 0, S.SOURCE.BOOK, names).ok);          // sleep needs a monster
+    assert.equal(p.sp, sp0);
+    assert.ok(g.cast(W, 4, S.SOURCE.BOOK, names).ok); assert.equal(p.str, str0 + 7);
+    assert.ok(!g.cast(W, 4, S.SOURCE.BOOK, names).ok); assert.equal(p.str, str0 + 7);   // no stacking
+    assert.ok(g.cast(W, 2, S.SOURCE.BOOK, names).ok); assert.equal(p.eff.protect, 1);
+    for (let i = 0; i < 30; i++) g.fight();                      // swings do not use up the spell
+    assert.equal(p.eff.battleStr, 60);
+    for (let i = 0; i < 59; i++) g.wait();
+    assert.equal(p.str, str0 + 7); g.wait(); assert.equal(p.str, str0); assert.equal(p.eff.protect, 0);
+    g.cast(W, 4, S.SOURCE.BOOK, names); assert.equal(p.str, str0 + 7);
+    S.clearBattleEffects(p); assert.equal(p.str, str0);
+    const r = g.cast(W, 19, S.SOURCE.BOOK, names); assert.ok(r.needDir);
+    const x0 = g.x, y0 = g.y;
+    let moved = false;
+    for (const d of [0, 1, 2, 3]) if (g.passWallTarget(d)) { assert.ok(g.cast(W, 19, S.SOURCE.BOOK, names, d).ok); moved = true; break; }
+    if (moved) assert.ok(g.x !== x0 || g.y !== y0);
   });
   t5('preparation enchantments clear at the inn; pills trade stats', () => {
     const p = mk(4); p.sp = p.spMax = 30; p.jewels = 100;
@@ -573,6 +595,23 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     h.x = town[0]; h.y = town[1]; h.player.keys.fill(1);
     const tt = h.trapHere(); assert.ok(tt >= 10); assert.equal(h.trapDoor(), 'used'); assert.equal(h.floor, tt);
     assert.ok(g.x >= 10 && g.x < 70 && g.y >= 10 && g.y < 100 && !g.dungeon.rock(g.x, g.y, t));
+  });
+  t5('arrows pick which neighbouring monster you fight', () => {
+    const p = mk(), g = game(p); g.changeFloor(20);
+    let spot = null;
+    for (let y = 2; y < 108 && !spot; y++) for (let x = 2; x < 78 && !spot; x++) {
+      if (g.dungeon.rock(x, y, 20)) continue;
+      const open = [0, 1, 2, 3].filter((d) => g.dungeon.between(x, y, x + [0, 0, -1, 1][d], y + [-1, 1, 0, 0][d], 20) === 3);
+      if (open.length >= 2) spot = [x, y, open[0], open[1]];
+    }
+    const [x, y, d1, d2] = spot, DXa = [0, 0, -1, 1], DYa = [-1, 1, 0, 0];
+    g.x = x; g.y = y;
+    const m1 = { x: x + DXa[d1], y: y + DYa[d1], type: 5, level: 20, hp: 50, maxHp: 50, timer: 0 };
+    const m2 = { x: x + DXa[d2], y: y + DYa[d2], type: 6, level: 20, hp: 50, maxHp: 50, timer: 0 };
+    g.monsters = [m1, m2]; g.facing = d1;
+    assert.equal(g.selectTarget().m, m1);
+    assert.equal(g.step(d2), 'face'); assert.equal(g.x, x); assert.equal(g.adjacent().m, m2); assert.equal(g.adjacent().dir, d2);
+    g.monsters = [m1]; assert.equal(g.selectTarget().m, m1); assert.equal(g.facing, d1);
   });
   console.log(`${n} quest tests passed`);
 }
