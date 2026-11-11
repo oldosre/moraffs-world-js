@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.8 — monster specials)
+## Status (v0.9 — quest dragons and cheats)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -80,7 +80,7 @@ armour, ring and body-armour bonuses feed the combat formulas.
 
 Keys: arrows / keypad move, `F` fight, `C` cast, `I` use item, `T` wait,
 `U` up / enter, `D` down, `W` weapons, `A` armour, `M` money, `P` pockets,
-`K` trap door, `Z` zoom, `X` whole-floor map, `S` save, `Q` save and quit.
+`K` trap door, `Z` zoom, `X` whole-floor map, `` ` `` cheats, `S` save, `Q` save and quit.
 
 v0.7 replaces the view, map and text drawing with transcriptions of WORLD's
 own 1024x768x256 code, checked pixel for pixel against the original running
@@ -117,8 +117,23 @@ arrived on the floor, as WORLD does with its per-visit copy of the map, so
 a chute you have seen appears once you leave the floor and come back (or
 reload).
 
+v0.9 adds the eight quest dragons, transcribed from WORLD.EXE: the shadow
+dragons on floors 4, 8, 12 and 16 and the red dragons on 125, 150, 175 and
+200, with their stats, art and names read from the monster table. Each
+floor's first monster is its dragon until you slay it; the dragon keeps a
+lair (saved with the character) and turns up within seven squares of it.
+Slaying one grants its prize as in the original: body armour +9 / +25,
+gauntlet +12 / +50 (added to your hit score), ring of protection +15 / +50,
+and weapon orbs that make a weapon of your choice +25 and finally +100.
+Cheats are on the `` ` `` key and are saved with the game: god mode
+(monster attacks, breath and drains cannot touch you, and poison or disease
+cost no attributes), walking through walls and monsters (you trade places
+with a monster), floating over hidden pits (the pit is still marked on
+your map), and using any magic item, scroll, wand, paper or pill without
+owning it or using it up.
+
 Not yet: spell help pages, carrying weight (feather, fast move and
-invisibility are recorded but have no effect yet), quest dragons,
+invisibility are recorded but have no effect yet),
 wilderness (WORLDMAP.BIN).
 
 Values come from the original EXE, so a few differ from the native port,

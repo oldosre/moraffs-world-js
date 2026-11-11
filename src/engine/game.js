@@ -1,10 +1,12 @@
 // Exploration state and rules (movement, doors, ladders, pits).
 import { Dungeon, MAP_W, MAP_H, RULES } from './dungeon.js';
-import { generateFloor, advanceMonsters } from './monsters.js';
+import { generateFloor, advanceMonsters, placeDragon } from './monsters.js';
 import { playerAttack, monsterTurn } from './combat.js';
+import { questStep, slayDragon, upgradeQuest, dragonFor, QUEST_FIRST } from './quest.js';
 import { rollTreasure } from './loot.js';
 import { tickEffects, clearBattleEffects, battleEffect, preparationEffect, permanentEffect, payForCast, available, CAT, SOURCE, PILL_EFFECT } from './spells.js';
 import { PILLS } from './loot.js';
+import { CLASS } from './character.js';
 
 const DX = [0, 0, -1, 1], DY = [-1, 1, 0, 0];
 const LEFT = [2, 3, 1, 0], RIGHT = [3, 2, 0, 1];
@@ -14,6 +16,11 @@ export class Game {
     this.dungeon = new Dungeon(files.dung, dungeonNumber);
     this.rng = ctx.rng; this.bestiary = ctx.bestiary; this.tables = ctx.tables;
     this.player = ctx.player ?? null;
+    if (this.player) upgradeQuest(this.player);
+    // Cheats: god (monsters cannot harm you), ghost (walk through walls and
+    // monsters), float (hidden pits do not drop you), freeItems (use any
+    // magic item without owning or using it up).
+    this.cheats = { god: false, ghost: false, float: false, freeItems: false, ...(ctx.cheats ?? {}) };
     this.monsterCache = new Map();
     this.combat = null; // last exchange {lines}
     this.dead = false;
@@ -32,10 +39,16 @@ export class Game {
   loadMonsters() {
     if (!this.bestiary || this.floor <= 0) { this.monsters = []; return; }
     if (!this.monsterCache.has(this.floor)) {
-      this.monsterCache.set(this.floor, generateFloor(this.rng, this.dungeon, this.bestiary, this.floor, this));
+      this.monsterCache.set(this.floor, generateFloor(this.rng, this.dungeon, this.bestiary, this.floor, this, this.player));
       while (this.monsterCache.size > 3) this.monsterCache.delete(this.monsterCache.keys().next().value);
     }
     this.monsters = this.monsterCache.get(this.floor);
+    // Floors cached before their dragon existed (older saves) get it now.
+    const d = dragonFor(this.player, this.floor);
+    if (d >= 0 && !this.monsters.some((m) => m.type === d)) {
+      const m = placeDragon(this.rng, this.dungeon, this.bestiary, this.floor, this, this.player, d);
+      if (m && !this.monsterAt(m.x, m.y)) this.monsters.unshift(m);
+    }
   }
 
   monsterAt(x, y) { return this.monsters.find((m) => m.x === x && m.y === y) ?? null; }
@@ -56,7 +69,7 @@ export class Game {
   counter(a, lines) {
     const p = this.player, t = this.bestiary.types[a.m.type];
     const dir = ['NORTH', 'SOUTH', 'WEST', 'EAST'][a.dir];
-    const r = monsterTurn(this.rng, p, a.m, t, this.tables.armor, this.floor, dir);
+    const r = monsterTurn(this.rng, p, a.m, t, this.tables.armor, this.floor, dir, this.cheats.god);
     lines.push(...r.lines);
     if (r.vanish) { const i = this.monsters.indexOf(a.m); if (i >= 0) this.monsters.splice(i, 1); }
     if (p.hp <= 0) { lines.push('YOU HAVE BEEN KILLED!'); this.dead = true; }
@@ -72,7 +85,7 @@ export class Game {
     else { a.m.hp -= dmg; lines.push(`YOU HIT FOR ${dmg}.`); }
     if (a.m.hp <= 0) this.kill(a.m, lines);
     else this.counter(a, lines);
-    tickEffects(p);
+    tickEffects(p, this.cheats.god);
     this.messages = lines;
   }
 
@@ -83,6 +96,13 @@ export class Game {
     this.loot = rollTreasure(this.rng, this.player, m, t, this.floor, this.tables.armor);
     clearBattleEffects(this.player);
     lines.push(`THE ${t.name} IS DEAD!`);
+    // 14A8:DBCC: a quest dragon's prize follows the ordinary treasure.
+    const step = questStep(m.type);
+    if (step >= 0) {
+      const nextType = step < 7 ? QUEST_FIRST + step + 1 : -1;
+      const ev = slayDragon(this.player, step, nextType >= 0 ? this.bestiary.types[nextType].name : null);
+      (this.loot ??= []).push(ev);
+    }
   }
 
   /** Send a monster to a random open cell well away from the player. */
@@ -102,7 +122,7 @@ export class Game {
   cast(cat, idx, source, names, target) {
     const p = this.player, level = Math.trunc(idx / 3) + 1, name = names[cat][idx];
     const a = this.adjacent();
-    if (!available(p, cat, idx, source)) return { ok: false, lines: ['YOU CANNOT USE THAT SPELL.'] };
+    if (!this.canUse(cat, idx, source)) return { ok: false, lines: ['YOU CANNOT USE THAT SPELL.'] };
     if (cat === CAT.PERMANENT && (a || this.floor !== 0)) return { ok: false, lines: ['PERMANENT SPELLS TAKE A MONTH', 'AND MUST BE CAST IN TOWN.'] };
     if (cat === CAT.PREPARATION && a) return { ok: false, lines: ['NO TIME TO PREPARE IN BATTLE.'] };
     if (cat >= CAT.WIZARD && !a) return { ok: false, lines: ['BATTLE SPELLS NEED A MONSTER.'] };
@@ -111,14 +131,14 @@ export class Game {
     if (cat === CAT.PERMANENT) {
       const m = permanentEffect(p, idx, target);
       if (!m) return { ok: false, lines: ['THAT WOULD HAVE NO EFFECT.'] };
-      payForCast(p, cat, idx, source); lines.push(m); this.messages = lines; return { ok: true, lines };
+      this.pay(cat, idx, source); lines.push(m); this.messages = lines; return { ok: true, lines };
     }
     if (cat === CAT.PREPARATION) {
       const m = preparationEffect(this.rng, this, idx);
       if (!m) return { ok: false, lines: ['THAT CANNOT WORK HERE.'] };
-      payForCast(p, cat, idx, source); lines.push(m); tickEffects(p); this.messages = lines; return { ok: true, lines };
+      this.pay(cat, idx, source); lines.push(m); tickEffects(p, this.cheats.god); this.messages = lines; return { ok: true, lines };
     }
-    payForCast(p, cat, idx, source);
+    this.pay(cat, idx, source);
     const t = this.bestiary.types[a.m.type];
     const r = battleEffect(this.rng, this, cat, idx, a.m, t);
     if (r.kind === 'damage') {
@@ -128,45 +148,58 @@ export class Game {
     else if (r.kind === 'banish') { this.banish(a.m); clearBattleEffects(p); lines.push('THE MONSTER VANISHES.'); }
     else if (r.kind === 'escape') { this.relocate(); clearBattleEffects(p); lines.push('YOU SLIP AWAY.'); }
     else { lines.push(r.msg); this.counter(a, lines); }
-    tickEffects(p);
+    tickEffects(p, this.cheats.god);
     if (p.hp <= 0) this.dead = true;
     this.messages = lines;
     return { ok: true, lines };
   }
 
+  /** Spell availability, widened by the free-items cheat for scrolls, wands and papers. */
+  canUse(cat, idx, source) {
+    const p = this.player;
+    if (available(p, cat, idx, source)) return true;
+    return this.cheats.freeItems && source !== SOURCE.BOOK && !(p.cls === CLASS.FIGHTER && source !== SOURCE.PAPER);
+  }
+  pay(cat, idx, source) {
+    if (this.cheats.freeItems && source !== SOURCE.BOOK) { if (cat === CAT.PERMANENT) this.player.ageHours += 720; return; }
+    payForCast(this.player, cat, idx, source);
+  }
+
   /** Take a pill by colour name. */
   takePill(color) {
     const p = this.player, i = PILLS.indexOf(color);
-    if (i < 0 || !p.pills[i]) return null;
+    const free = this.cheats.freeItems;
+    if (i < 0 || (!p.pills[i] && !free)) return null;
     const [up, down] = PILL_EFFECT[color];
-    p.pills[i]--; p[up] += 4; p[down] = Math.max(0, p[down] - 2);
+    if (!free || p.pills[i]) p.pills[i]--; p[up] += 4; p[down] = Math.max(0, p[down] - 2);
     return [up, down];
   }
 
   /** Use a miscellaneous item. Returns lines, or null if not held. */
   useItem(key) {
     const p = this.player;
-    if (!p.items[key]) return null;
+    if (!p.items[key] && !this.cheats.freeItems) return null;
     const a = this.adjacent();
+    const spend = () => { if (p.items[key] && !this.cheats.freeItems) p.items[key]--; };
     switch (key) {
       case 'slosher':
         if (this.floor > RULES.majorDescendMax || this.floor >= RULES.maxFloor) return ['IT DOES NOT WORK THIS DEEP.'];
         this.changeFloor(this.floor + 1); this.relocate(); return ['YOU SINK THROUGH THE FLOOR', `TO FLOOR ${this.floor}.`];
-      case 'healPotion': p.items.healPotion--; p.hp = p.hpMax; return ['YOU ARE FULLY HEALED.'];
-      case 'seeingStone': p.items.seeingStone--; this.visited.fill(1); this.pruneRock(this.visited, this.floor); return ['THE WHOLE FLOOR IS REVEALED', 'ON YOUR MAP. THE STONE CRUMBLES.'];
-      case 'teleportStone': p.items.teleportStone--; this.changeFloor(0); this.relocate(); return ['YOU ARE WHISKED BACK TO TOWN.'];
+      case 'healPotion': spend(); p.hp = p.hpMax; return ['YOU ARE FULLY HEALED.'];
+      case 'seeingStone': spend(); this.visited.fill(1); this.pruneRock(this.visited, this.floor); return ['THE WHOLE FLOOR IS REVEALED', 'ON YOUR MAP. THE STONE CRUMBLES.'];
+      case 'teleportStone': spend(); this.changeFloor(0); this.relocate(); return ['YOU ARE WHISKED BACK TO TOWN.'];
       case 'grenade': {
         if (!a) return ['SAVE IT FOR A MONSTER.'];
         const t = this.bestiary.types[a.m.type];
         if (t.imm === 100) { const lines = ['THE MONSTER CATCHES IT', 'AND TOSSES IT BACK UNUSED!']; this.counter(a, lines); return lines; }
-        p.items.grenade--; const lines = ['THE BLAST DESTROYS THE MONSTER.']; this.kill(a.m, lines); return lines;
+        spend(); const lines = ['THE BLAST DESTROYS THE MONSTER.']; this.kill(a.m, lines); return lines;
       }
       default: return ['NOTHING HAPPENS.'];
     }
   }
 
   wait() {
-    if (this.player?.eff) tickEffects(this.player);
+    if (this.player?.eff) tickEffects(this.player, this.cheats.god);
     const a = this.adjacent();
     if (a) { const lines = ['YOU WAIT.']; this.counter(a, lines); this.messages = lines; }
     else { this.turn(); this.say('TIME PASSES.'); }
@@ -274,7 +307,16 @@ export class Game {
   step(dir) {
     const nx = this.x + DX[dir], ny = this.y + DY[dir];
     if (nx < 0 || nx >= MAP_W || ny < 0 || ny >= MAP_H) { this.say('THE EDGE OF THE MAP.'); return 'blocked'; }
-    const e = this.dungeon.between(this.x, this.y, nx, ny, this.floor);
+    let e = this.dungeon.between(this.x, this.y, nx, ny, this.floor);
+    if (this.cheats.ghost) {
+      const m = this.monsterAt(nx, ny);
+      if (m) { m.x = this.x; m.y = this.y; }   // trade places with it
+      this.x = nx; this.y = ny;
+      this.messages = e === 0 ? ['YOU PASS THROUGH THE WALL.'] : m ? ['YOU PASS THROUGH THE MONSTER.'] : [];
+      this.reveal(); this.checkPit(); this.turn();
+      if (this.player?.eff) tickEffects(this.player, this.cheats.god);
+      return 'step';
+    }
     if (e === 0) { this.say('A SOLID WALL.'); return 'blocked'; }
     if (this.monsterAt(nx, ny)) {
       this.say(e === 3 ? 'SOMETHING BLOCKS THE WAY. HIT F TO FIGHT.' : e === 2 ? 'THE SECRET DOOR IS JAMMED.' : 'THE DOOR IS JAMMED.');
@@ -285,7 +327,7 @@ export class Game {
     this.reveal();
     this.checkPit();
     this.turn();
-    if (this.player?.eff) tickEffects(this.player);
+    if (this.player?.eff) tickEffects(this.player, this.cheats.god);
     return e === 1 ? 'door' : 'step';
   }
 
@@ -296,6 +338,7 @@ export class Game {
     if (target === f) return;
     if (!this.pits.has(f)) this.pits.set(f, new Set());
     this.pits.get(f).add(this.y * MAP_W + this.x);
+    if (this.cheats.float) { this.messages.push('YOU FLOAT OVER A HIDDEN PIT.'); return; }
     this.changeFloor(target);
     this.say('YOU FALL THROUGH A HIDDEN PIT!', `NOW ON FLOOR ${target}.`);
   }

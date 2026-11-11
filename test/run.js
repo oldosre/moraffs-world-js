@@ -434,3 +434,67 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   });
   console.log(`${n} spell tests passed`);
 }
+
+// ---- quest dragons and cheats ----
+{
+  let n = 0; const t5 = (name, fn) => { fn(); n++; console.log('ok -', name); };
+  const files = { dung: read('DUNG.BIN') };
+  const tables = { weapons: readWeapons(exe), armor: readArmor(exe) };
+  const races = readRaces(exe);
+  const mk = (seed = 1) => { const r = new Rng(seed); return makeCharacter(r, { name: 'Q', raceIndex: 0, race: races[0], classIndex: 0, profile: rollProfile(r, races[0]) }); };
+  const game = (p, seed = 9) => new Game(files, 0, { rng: new Rng(seed), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
+  const { QUEST_FLOORS, enhanceWeapon } = await import('../src/engine/quest.js');
+  const { serialize: ser, restore: res } = await import('../src/engine/save.js');
+  t5('each quest floor holds its dragon until slain; the lair is remembered', () => {
+    const p = mk(), g = game(p);
+    QUEST_FLOORS.forEach((f, i) => { g.changeFloor(f); assert.equal(g.monsters[0].type, 104 + i); assert.ok(g.monsters[0].hp > f * 20); });
+    g.changeFloor(5); assert.ok(g.monsters.every((m) => m.type < 104));
+    const [lx, ly] = p.lairs[0]; assert.ok(lx >= 25 && lx < 75 && ly >= 25 && ly < 75);
+    g.monsterCache.clear(); g.changeFloor(4);
+    const d = g.monsters[0]; assert.ok(Math.abs(d.x - lx) <= 7 && Math.abs(d.y - ly) <= 7);
+  });
+  t5('slaying dragons grants their prizes and stops them returning', () => {
+    const p = mk(), g = game(p);
+    for (const [i, f] of QUEST_FLOORS.entries()) {
+      g.changeFloor(f); const d = g.monsters[0]; g.kill(d, []);
+      const ev = g.loot.at(-1); assert.equal(ev.type, 'quest'); assert.equal(ev.step, i);
+      g.loot = null;
+    }
+    p.weapons[3] = 1; assert.ok(enhanceWeapon(p, 3, 100)); assert.equal(p.wEnchant[3], 100); assert.ok(!enhanceWeapon(p, 5, 25));
+    assert.equal(p.quest, 255); assert.equal(p.bodyArmor, 25); assert.equal(p.gauntlet, 50); assert.equal(p.ringProt, 50);
+    g.monsterCache.clear(); g.changeFloor(4); assert.ok(g.monsters.every((m) => m.type < 104));
+    const h = res(ser(g), files, { rng: new Rng(1), bestiary: best, tables });
+    assert.equal(h.player.quest, 255); h.monsterCache.clear(); h.changeFloor(200); assert.ok(h.monsters.every((m) => m.type < 104));
+  });
+  t5('older saves get the dragon added to an already cached quest floor', () => {
+    const p = mk(), g = game(p); g.changeFloor(8);
+    g.monsters.shift(); g.changeFloor(9); g.changeFloor(8);
+    assert.equal(g.monsters[0].type, 105);
+  });
+  t5('cheats: god mode, walking through walls, floating over pits, free items', () => {
+    const p = mk(), g = game(p); g.changeFloor(30);
+    g.cheats.god = true; p.hp = 5; const lvl = p.level;
+    const m = g.monsters.find((x) => best.types[x.type].breath) ?? g.monsters[1];
+    for (let i = 0; i < 200; i++) { const lines = []; g.counter({ m, dir: 0 }, lines); }
+    assert.equal(p.hp, 5); assert.equal(p.level, lvl); assert.ok(!g.dead);
+    g.cheats.ghost = true;
+    let walled = -1;
+    for (let d = 0; d < 4; d++) if (g.dungeon.between(g.x, g.y, g.x + [0, 0, -1, 1][d], g.y + [-1, 1, 0, 0][d], 30) === 0) walled = d;
+    if (walled >= 0) { const x0 = g.x, y0 = g.y; g.step(walled); assert.ok(g.x !== x0 || g.y !== y0); }
+    let pit = null;
+    for (let y = 1; y < 109 && !pit; y++) for (let x = 1; x < 79; x++)
+      if (g.dungeon.pitfallTarget(x, y, 30) !== 30 && g.dungeon.ladderDelta(x, y, 30) === 0 && g.dungeon.trapdoorFloor(x, y, 30) < 0) { pit = [x, y]; break; }
+    g.cheats.float = true; g.x = pit[0]; g.y = pit[1] - 1; g.step(1); assert.equal(g.floor, 30);
+    g.cheats.float = false; g.step(0); g.step(1); assert.notEqual(g.floor, 30);
+    g.cheats.freeItems = true; p.items.healPotion = 0; p.hp = 1;
+    assert.ok(g.useItem('healPotion')); assert.equal(p.hp, p.hpMax); assert.equal(p.items.healPotion, 0);
+    const h = res(ser(g), files, { rng: new Rng(1), bestiary: best, tables });
+    assert.deepEqual(h.cheats, { god: true, ghost: true, float: false, freeItems: true });
+  });
+  t5('the gauntlet adds to the player\'s hit score', () => {
+    const w = readWeapons(exe), p = { level: 1, str: 1, luck: 1, combatBonus: 0, weapon: 0, gauntlet: 0, eff: {} };
+    const hits = (gl) => { p.gauntlet = gl; const r = new Rng(4); let n = 0; for (let i = 0; i < 2000; i++) if (playerAttack(r, p, { level: 1 }, best.types[0], w) > 0) n++; return n; };
+    assert.ok(hits(50) > hits(0));
+  });
+  console.log(`${n} quest tests passed`);
+}

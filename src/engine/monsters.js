@@ -1,6 +1,7 @@
 // Monster identity, placement and movement (after the MIT native port's
 // reconstruction of WORLD func_091CD, func_0E8C8 and MON.MAP handling).
 import { MAP_W, MAP_H } from './dungeon.js';
+import { dragonFor, QUEST_FIRST } from './quest.js';
 
 export const ORDINARY_TYPES = 104; // 104..111 are quest dragons placed separately
 export const PER_FLOOR = 145;
@@ -47,10 +48,33 @@ export class Bestiary {
   }
 }
 
-export function generateFloor(rng, dungeon, bestiary, floor, avoid) {
+/** 04C1:4AE9..4D73: place a quest dragon near its lair (or 25..74 on both axes). */
+export function placeDragon(rng, dungeon, bestiary, floor, avoid, p, type) {
+  const lair = p.lairs[type - QUEST_FIRST];
+  for (let guard = 0; guard < 100000; guard++) {
+    const near = lair[0] || lair[1];
+    const x = near ? lair[0] + rng.scaled(15) - 7 : rng.scaled(50) + 25;
+    const y = near ? lair[1] + rng.scaled(15) - 7 : rng.scaled(50) + 25;
+    if (x < 0 || x >= MAP_W || y < 0 || y >= MAP_H || dungeon.rock(x, y, floor)) continue;
+    if (x === avoid.x && y === avoid.y) continue;
+    p.lairs[type - QUEST_FIRST] = [x, y];
+    // 04C1:4D77: hit points average two rolls of hpF*floor+1, plus 20 per floor.
+    const span = bestiary.types[type].hpF * floor + 1;
+    const hp = Math.min(32000, Math.max(1, ((rng.scaled(span) + rng.scaled(span) + 2) >> 1) + floor * 20));
+    return { x, y, type, level: floor, hp, maxHp: hp };
+  }
+  return null;
+}
+
+export function generateFloor(rng, dungeon, bestiary, floor, avoid, player = null) {
   const list = [];
   if (floor <= 0) return list;
   const taken = new Set();
+  const dragon = dragonFor(player, floor);
+  if (dragon >= 0) {
+    const d = placeDragon(rng, dungeon, bestiary, floor, avoid, player, dragon);
+    if (d) { list.push(d); taken.add(d.y * MAP_W + d.x); }
+  }
   for (let tries = 0; list.length < PER_FLOOR && tries < 100000; tries++) {
     const x = rng.next() % MAP_W, y = rng.next() % MAP_H;
     if (dungeon.rock(x, y, floor)) continue;

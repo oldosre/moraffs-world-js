@@ -13,7 +13,7 @@ export function playerAttack(rng, p, mon, type, weapons) {
   const maxDamage = power >= 1 && power <= 3 ? POWER_DIE[power] : w.maxDamage;
   let hit = rng.next() % 80;
   hit += p.level * 2 + p.str + p.luck + p.combatBonus + w.hitBonus;
-  hit += (p.wEnchant?.[wi] ?? 0) + (p.eff?.wEnchantSpell ?? 0);
+  hit += (p.wEnchant?.[wi] ?? 0) + (p.eff?.wEnchantSpell ?? 0) + (p.gauntlet ?? 0);   // 04C1:5C87 adds the gauntlet
   hit -= mon.level * 2 + type.def + type.defMod + type.agi;
   if (mon.level > 75 && rng.next() % 30 === 1) hit += 40;
   let dmg = 0, swings = 0;
@@ -55,14 +55,14 @@ function loseLevelPoints(rng, p) {
  * the monster's sleep/hold counters; returns
  * { lines, damage, vanish } where vanish means the monster is used up.
  */
-export function monsterTurn(rng, p, mon, type, armors, floor, dirName) {
+export function monsterTurn(rng, p, mon, type, armors, floor, dirName, god = false) {
   const R = (n) => rng.scaled(n), T = Math.trunc;
   const e = p.eff ?? {};
   const lines = [];
   const kind = type.kind ?? type.imm, breath = type.breath ?? 0, touch = type.touch ?? 0;
 
   if (kind === 6) {                       // puffball: bursts on its first turn
-    const name = statTouch(p, touch);
+    const name = god && touch < 0 ? null : statTouch(p, touch);
     lines.push(`THE ${type.name} BURSTS!`);
     if (name) lines.push(`YOUR ${name} ${touch < 0 ? 'FALLS' : 'RISES'}.`);
     return { lines, damage: 0, vanish: true };
@@ -98,6 +98,10 @@ export function monsterTurn(rng, p, mon, type, armors, floor, dirName) {
   }
   if (p.level === 0 && dmg > 4) dmg = R(4) + 1;
 
+  if (god) {                              // cheat: the blow lands on nothing
+    lines.push(dmg > 0 || breath ? `${dirName} ATTACKS, BUT YOU ARE UNHARMED.` : `${dirName} MISSES.`);
+    return { lines, damage: 0, vanish: false };
+  }
   if (breath && R(2)) {
     dmg = mon.level + R(mon.level);
     const resist = [0, e.rFire, e.rCold, 0, e.rDisease, e.rPoison][breath] > 0;

@@ -81,15 +81,15 @@ export function available(p, cat, idx, source) {
 }
 
 // ---- per-action effect lifecycle ----
-export function tickEffects(p) {
+export function tickEffects(p, god = false) {
   const e = p.eff;
   if (e.battleStr && --e.battleStr % 60 === 0) p.str = Math.max(0, p.str - 7);
   if (e.battleSpd && --e.battleSpd % 60 === 0) p.agi = Math.max(0, p.agi - 7);
   if (e.slow) e.slow--;
   if (e.powerTurns && --e.powerTurns === 0) e.power = 0;
   if (e.protectTurns && --e.protectTurns === 0) e.protect = 0;
-  if (p.poisoned && !e.rPoison && --p.poisoned === 0) { if (p.str > 1) p.str--; p.poisoned = 450; }
-  if (p.diseased && !e.rDisease && --p.diseased === 0) { if (p.con > 1) p.con--; p.diseased = 450; }
+  if (p.poisoned && !e.rPoison && --p.poisoned === 0) { if (!god && p.str > 1) p.str--; p.poisoned = 450; }
+  if (p.diseased && !e.rDisease && --p.diseased === 0) { if (!god && p.con > 1) p.con--; p.diseased = 450; }
   for (const k of ['rPoison', 'rDisease', 'rCold', 'rFire', 'rDrain']) if (e[k]) e[k]--;
   if (p.hp > 0 && p.items?.regenRing && p.hp < p.hpMax) p.hp = Math.min(p.hpMax, p.hp + p.items.regenRing);
 }

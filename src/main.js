@@ -16,7 +16,8 @@ import { weaponAllowed, armorAllowed } from './engine/equipment.js';
 import * as Town from './engine/town.js';
 import { takeStones, STONES, PILLS, ITEM_NAMES, SPELL_FAMILY, monsterXp } from './engine/loot.js';
 import { CAT, SOURCE, CAT_NAMES, CREATE, available, canReadBook, PILL_EFFECT } from './engine/spells.js';
-import { CLASS } from './engine/character.js';
+import { CLASS, experienceForLevel } from './engine/character.js';
+import { enhanceWeapon } from './engine/quest.js';
 
 const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC', 'WALL.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
@@ -338,7 +339,7 @@ export async function boot(canvas, status, filesOverride) {
       const p = game.player, g = Town.innRest(rng, p);
       if (g < 0) message(['YOU CANNOT PAY, SO YOU ARE THROWN OUT.']);
       else if (g > 0) message([`YOU GAINED ${g} LEVEL${g > 1 ? 'S' : ''}!`, `YOU ARE NOW LEVEL ${p.level}.`, `HEALTH ${p.hp} OF ${p.hpMax}, SPELLS ${p.sp}.`]);
-      else message(['YOU REST FOR THE NIGHT.', 'SPELL POINTS RESTORED.', `NEXT LEVEL AT ${Math.max(1, p.level + 1) ** 5} XP.`]);
+      else message(['YOU REST FOR THE NIGHT.', 'SPELL POINTS RESTORED.', `NEXT LEVEL AFTER ${Math.max(0, Math.floor(experienceForLevel(p.level)))} XP.`]);
       saveNow();
     }, { money: true });
   }
@@ -367,8 +368,40 @@ export async function boot(canvas, status, filesOverride) {
       case 'item': return message(ev.nothing ? ['YOU FIND...', 'NOTHING!'] : ev.duplicate ? ['YOU FIND...', `ANOTHER ${ev.name}.`, 'ONE IS ENOUGH; YOU LEAVE IT.'] : ['YOU FIND...', `A ${ev.name}!`, "HIT 'P' TO SEE YOUR POCKETS."], next);
       case 'book': return message(['YOU FIND...', `A BOOK OF ${ev.stat}!`, `YOUR ${ev.stat} RISES BY ONE.`], next);
       case 'spellItem': return message([`YOU FOUND A ${ev.kind}!`, `${SPELL_FAMILY[ev.family]} SPELL ${ev.spell + 1}, LEVEL ${Math.trunc(ev.spell / 3) + 1}${ev.charges ? `, ${ev.charges} CHARGES` : ''}.`, 'ADDED TO YOUR POCKETS.'], next);
+      case 'quest': return questPrize(ev, next);
       default: return next();
     }
+  }
+
+  // ---- quest dragon prizes (14A8:DBF3..DF62) ----
+  function questPrize(ev, next) {
+    const p = game.player, pr = ev.prize;
+    const onward = ev.next ? [`NOW SEEK THE ${ev.next}`, `ON FLOOR ${[4, 8, 12, 16, 125, 150, 175, 200][ev.step + 1]}.`] : [];
+    if (pr.field) return message([`YOU WIN THE PLUS ${pr.value} ${pr.name}!`,
+      pr.field === 'bodyArmor' ? 'MONSTERS WILL FIND YOU HARDER TO HIT.' : pr.field === 'gauntlet' ? 'YOUR BLOWS LAND MORE OFTEN.' : 'YOU DODGE ATTACKS MORE EASILY.',
+      ...onward], next);
+    const pick = () => {
+      const ids = [];
+      for (let i = 0; i < 8; i++) if (p.weapons[i] > 0) ids.push(i);
+      menu([[`AN ORB OF WEAPON POWER: PLUS ${pr.orb}.`, 4], ['WHICH WEAPON SHALL IT ENHANCE?', 7]],
+        ids.map((i) => ({ text: `${A.tables.weapons[i].name}${p.wEnchant[i] ? ' PLUS ' + p.wEnchant[i] : ''}` })), (n) => {
+          enhanceWeapon(p, ids[n], pr.orb);
+          message([`YOUR ${A.tables.weapons[ids[n]].name} IS NOW PLUS ${pr.orb}.`, ...onward], next);
+        }, { onLeave: pick, foot: 'CHOOSE A WEAPON' });
+    };
+    if (pr.final) return message(['THE DRAGON KING FALLS AND SHRINKS', 'INTO A RAT THAT SCURRIES AWAY.',
+      'YOU HAVE BEATEN THE MIGHTIEST', "MONSTER IN MORAFF'S WORLD!"], pick);
+    pick();
+  }
+
+  // ---- cheats (` key) ----
+  const CHEATS = [['god', 'GOD MODE (MONSTERS CANNOT HURT YOU)'], ['ghost', 'WALK THROUGH WALLS AND MONSTERS'],
+    ['float', 'FLOAT OVER HIDDEN PITS'], ['freeItems', 'USE MAGIC ITEMS WITHOUT HAVING THEM']];
+  function cheatMenu() {
+    menu([['CHEATS', 6], ['PICK ONE TO TURN IT ON OR OFF.', 7]],
+      CHEATS.map(([k, t]) => ({ text: `${game.cheats[k] ? 'ON ' : 'OFF'} ${t}`, color: game.cheats[k] ? 8 : 13 })), (n) => {
+        const k = CHEATS[n][0]; game.cheats[k] = !game.cheats[k]; saveNow(); cheatMenu();
+      });
   }
 
   function moneyView() {
@@ -410,7 +443,7 @@ export async function boot(canvas, status, filesOverride) {
     return (i) => ({ text: `${SN()[cat][i]} (${Math.trunc(i / 3) + 1})`, ok: available(p, cat, i, SOURCE.BOOK), color: LEVEL_COLORS[Math.trunc(i / 3)] });
   }
   function doCast(cat, i, source) {
-    if (cat === CAT.PERMANENT && CREATE[i] && available(game.player, cat, i, source)) {
+    if (cat === CAT.PERMANENT && CREATE[i] && game.canUse(cat, i, source)) {
       const [kind, maxLevel] = CREATE[i];
       return menu([[`CREATE A ${kind.toUpperCase()} OF WHICH TYPE?`, 4]],
         [{ text: 'PREPARATION' }, { text: 'WIZARD BATTLE' }, { text: 'PRIEST BATTLE' }], (n) => {
@@ -444,8 +477,8 @@ export async function boot(canvas, status, filesOverride) {
     const inv = source === SOURCE.SCROLL ? p.scrolls : source === SOURCE.WAND ? p.wands : p.papers;
     menu([[`WHICH KIND OF ${name}?`, 8]], CAT_NAMES.map((n, c) => ({ text: `${n} (${inv[c].reduce((a, b) => a + b, 0)})` })), (c) => {
       spellGrid(`${CAT_NAMES[c]} ${name}S`, c,
-        (i) => ({ text: `${SN()[c][i]}${inv[c][i] ? ' X' + inv[c][i] : ''}`, ok: inv[c][i] > 0, color: LEVEL_COLORS[Math.trunc(i / 3)] }),
-        (i) => { if (!inv[c][i]) return message([`YOU HAVE NO SUCH ${name}.`]); doCast(c, i, source); });
+        (i) => ({ text: `${SN()[c][i]}${inv[c][i] ? ' X' + inv[c][i] : ''}`, ok: inv[c][i] > 0 || game.cheats.freeItems, color: LEVEL_COLORS[Math.trunc(i / 3)] }),
+        (i) => { if (!inv[c][i] && !game.cheats.freeItems) return message([`YOU HAVE NO SUCH ${name}.`]); doCast(c, i, source); });
     });
   }
   function itemMenu() {
@@ -567,6 +600,7 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === 'D') game.down();
         else if (k === 'Z') game.viewMode = (game.viewMode + 1) % 3;
         else if (k === 'X') screen = 'map';
+        else if (e.code === 'Backquote') cheatMenu();
         else if (k === 'S') { if (saveNow()) game.say(`GAME SAVED TO SLOT ${slot}.`); }
         else if (k === 'Q') { if (saveNow()) { game = null; slot = -1; screen = 'slots'; notice = 'GAME SAVED.'; } }
         else return;
