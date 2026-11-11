@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const gameDir = path.resolve(process.argv[2] || process.env.MW_DIR || '.');
 const port = Number(process.env.PORT || 8080);
+// Local machine only unless you ask otherwise (HOST=0.0.0.0 to share on a network).
+const host = process.env.HOST || '127.0.0.1';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 
 function findCaseInsensitive(dir, name) {
@@ -17,7 +19,8 @@ function findCaseInsensitive(dir, name) {
 }
 
 http.createServer((req, res) => {
-  const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let url;
+  try { url = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400); res.end(); return; }
   let file;
   if (url.startsWith('/game/')) {
     const name = path.basename(url);
@@ -25,14 +28,15 @@ http.createServer((req, res) => {
     file = hit && path.join(gameDir, hit);
   } else {
     file = path.join(root, url === '/' ? 'index.html' : url);
-    if (!file.startsWith(root)) file = undefined;
+    // stay inside the project, and never serve dotfiles such as .git
+    if (!file.startsWith(root + path.sep) || path.relative(root, file).split(path.sep).some((s) => s.startsWith('.'))) file = undefined;
   }
   if (!file || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     res.writeHead(404); res.end('not found'); return;
   }
   res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-  fs.createReadStream(file).pipe(res);
-}).listen(port, () => {
-  console.log(`Moraff's World engine: http://localhost:${port}/`);
+  fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+}).listen(port, host, () => {
+  console.log(`Moraff's World engine: http://${host === '0.0.0.0' ? 'localhost' : host}:${port}/`);
   console.log(`Game files from: ${gameDir}`);
 });

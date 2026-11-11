@@ -4,12 +4,24 @@ A browser reimplementation of Steve Moraff's 1991 dungeon crawler. It contains
 no original game content: graphics, fonts, maps and stat tables are read at
 start-up from **your own** Moraff's World files.
 
+It exists to help preserve a piece of early PC gaming history: most of the
+rules are transcribed from the original WORLD.EXE (addresses like `04C1:615C`
+in the source point at the routine each part follows), and the renderer is
+checked pixel for pixel against the game running in DOSBox.
+
+**Authorship.** The code, tests and documentation were written by Claude, an
+AI model by Anthropic, working from a collaborator's direction, bug reports
+and knowledge of the game. The collaborator asked not to be credited.
+
 ## Run
 
 ```sh
 node server.js /path/to/your/MW      # Node 18+, no npm install needed
 # open http://localhost:8080/
 ```
+
+The server listens on this machine only. Set `HOST=0.0.0.0` (and `PORT` if
+you like) to let other machines on your network reach it.
 
 Without the server argument (or on a static host) the page offers a folder
 picker instead; choose your Moraff's World directory.
@@ -226,3 +238,10 @@ src/engine/render.js four-way layout and map window
 src/engine/video.js  1024x768 indexed framebuffer, text
 src/main.js          browser bootstrap and input
 ```
+
+## Licence
+
+The project is dedicated to the public domain under
+[CC0 1.0](LICENSE); portions translated from the MIT-licensed Native Windows
+Edition keep that licence's notice. See [NOTICE.md](NOTICE.md). Moraff's
+World itself belongs to its rights holder and is not included.
