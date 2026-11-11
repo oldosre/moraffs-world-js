@@ -71,8 +71,10 @@ export function rollTreasure(rng, p, mon, type, depth, armorTable) {
     ev.push({ type: 'pill', color: PILLS[w] });
   }
 
+  // 14A8:D7EC: only a level drainer carries a trap-door key, the one for
+  // this floor's decade (floors 10..178), and only until you own it.
   const k = Math.trunc(depth / 10);
-  if (depth > 9 && depth < 179 && k > 0 && k < 18 && !p.keys[k]) { p.keys[k] = 1; ev.push({ type: 'key', label: k * 10 }); }
+  if ((type.drain ?? 0) > 0 && depth > 9 && depth < 179 && !p.keys[k]) { p.keys[k] = 1; ev.push({ type: 'key', label: k * 10 }); }
 
   if (p.cls !== CLASS.MONK) {
     const armor = 1 + rng.next() % 6;

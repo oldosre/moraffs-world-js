@@ -21,7 +21,7 @@ export class Game {
     // Cheats: god (monsters cannot harm you), ghost (walk through walls and
     // monsters), float (hidden pits do not drop you), freeItems (use any
     // magic item without owning or using it up).
-    this.cheats = { god: false, ghost: false, float: false, freeItems: false, ...(ctx.cheats ?? {}) };
+    this.cheats = { god: false, ghost: false, float: false, freeItems: false, keys: false, ...(ctx.cheats ?? {}) };
     this.monsterCache = new Map();
     this.combat = null; // last exchange {lines}
     this.dead = false;
@@ -401,6 +401,7 @@ export class Game {
     }
     this.x = nx; this.y = ny;
     this.messages = e === 2 ? ['A SECRET DOOR OPENS!'] : [];
+    if (this.trapHere() >= 0 && this.dungeon.ladderDelta(nx, ny, this.floor) === 0) this.messages.push(...this.trapLines(this.trapHere()));
     this.reveal();
     this.checkPit();
     this.endTurn(this.messages);
@@ -435,14 +436,33 @@ export class Game {
     else this.say('NO LADDER DOWN HERE.');
   }
 
-  /** Use a trap door here if the matching key is held. */
+  /** Trap door here: its floor, or -1.  Usable with the key for its decade (or the keys cheat). */
+  trapHere() { return this.floor > 0 ? this.dungeon.trapdoorFloor(this.x, this.y, this.floor) : -1; }
+  canUseTrap(t) { return t >= 0 && (!!this.player?.keys?.[Math.trunc(t / 10)] || this.cheats.keys); }
+
+  /** 04C1:A791: what you learn on stepping onto a trap door. */
+  trapLines(t) {
+    const lines = [`A TRAP DOOR! ITS KEYHOLE SAYS ${t}.`];
+    if (this.player?.keys?.[Math.trunc(t / 10)]) lines.push('YOUR KEY FITS. HIT K TO USE IT.');
+    else if (this.cheats.keys) lines.push('NO KEY, BUT IT OPENS FOR YOU.', 'HIT K TO USE IT.');
+    else lines.push('YOU LACK ITS KEY. LEVEL DRAINERS', `NEAR FLOOR ${t} CARRY THEM.`);
+    return lines;
+  }
+
+  /**
+   * 'K' (04C1:B4D5): drop through the trap door to its floor, landing at a
+   * random open square 10..69 across and 10..99 down (04C1:A6FA).
+   */
   trapDoor() {
-    const t = this.dungeon.trapdoorFloor(this.x, this.y, this.floor);
-    if (t < 0 || this.floor === 0) return 'none';
-    const k = Math.trunc(t / 10);
-    if (!this.player.keys?.[k]) return 'locked';
+    const t = this.trapHere();
+    if (t < 0) return 'none';
+    if (!this.canUseTrap(t)) return 'locked';
     this.changeFloor(t);
-    this.relocate();
+    for (let i = 0; i < 100000; i++) {
+      const x = 10 + this.rng.scaled(60), y = 10 + this.rng.scaled(90);
+      if (!this.dungeon.rock(x, y, t) && !this.monsterAt(x, y)) { this.x = x; this.y = y; break; }
+    }
+    this.resetView();
     return 'used';
   }
 
@@ -469,7 +489,7 @@ export class Game {
     if (l < 0) return "'U' TO GO UP";
     if (l > 0) return "'D' TO GO DOWN";
     const t = D.trapdoorFloor(this.x, this.y, f);
-    if (t >= 0 && f > 0) return this.player?.keys?.[Math.trunc(t / 10)] ? "'K' TO USE TRAP DOOR" : `TRAP DOOR NEEDS KEY ${t}`;
+    if (t >= 0 && f > 0) return this.canUseTrap(t) ? "'K' TO USE TRAP DOOR" : `TRAP DOOR NEEDS KEY ${t}`;
     return '';
   }
 }

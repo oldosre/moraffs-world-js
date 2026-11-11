@@ -24,7 +24,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.11 — carrying weight and monster timing)
+## Status (v0.12 — trap doors)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -154,6 +154,13 @@ its timer runs out, so a heavy load or a slow weapon earns you more blows.
 Above three times your body weight you cannot pick up stone piles. `L`
 drops one armour or weapon at a time (never skin or fist) or every coin of
 one kind.
+
+v0.12 makes trap doors follow WORLD. Keys drop only from level drainers
+(14A8:D7EC): the key for the floor's decade, on floors 10 to 178, until you
+own it. Stepping onto a trap door tells you its number and whether you hold
+its key (04C1:A791); `K` drops you to that floor at a random open square
+10..69 across and 10..99 down (04C1:A6FA). A fifth cheat lets you use trap
+doors without keys.
 
 Not yet: spell help pages, carrying weight (fast move and invisibility
 are recorded but have no effect yet),

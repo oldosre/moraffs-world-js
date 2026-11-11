@@ -63,7 +63,7 @@ export function validate(s) {
 export function restore(s, files, ctx) {
   validate(s);
   const game = new Game(files, s.dungeon, { ...ctx, player: upgradeCharacter(structuredClone(s.player)), start: { x: s.x, y: s.y },
-    cheats: Object.fromEntries(Object.entries(s.cheats ?? {}).filter(([k, v]) => ['god', 'ghost', 'float', 'freeItems'].includes(k) && v === true)) });
+    cheats: Object.fromEntries(Object.entries(s.cheats ?? {}).filter(([k, v]) => ['god', 'ghost', 'float', 'freeItems', 'keys'].includes(k) && v === true)) });
   game.rng.s = s.rng >>> 0;
   game.monsterCache = new Map((s.monsters ?? []).map((f) => [f.floor,
     f.list.map(([x, y, type, level, hp, maxHp, timer = 0]) => ({ x, y, type, level, hp, maxHp, timer: Number(timer) || 0 }))]));

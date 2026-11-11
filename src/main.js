@@ -464,7 +464,8 @@ export async function boot(canvas, status, filesOverride) {
 
   // ---- cheats (` key) ----
   const CHEATS = [['god', 'GOD MODE (MONSTERS CANNOT HURT YOU)'], ['ghost', 'WALK THROUGH WALLS AND MONSTERS'],
-    ['float', 'FLOAT OVER HIDDEN PITS'], ['freeItems', 'USE MAGIC ITEMS WITHOUT HAVING THEM']];
+    ['float', 'FLOAT OVER HIDDEN PITS'], ['freeItems', 'USE MAGIC ITEMS WITHOUT HAVING THEM'],
+    ['keys', 'USE TRAP DOORS WITHOUT KEYS']];
   function cheatMenu() {
     menu([['CHEATS', 6], ['PICK ONE TO TURN IT ON OR OFF.', 7]],
       CHEATS.map(([k, t]) => ({ text: `${game.cheats[k] ? 'ON ' : 'OFF'} ${t}`, color: game.cheats[k] ? 8 : 13 })), (n) => {
@@ -662,7 +663,8 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === 'K') {
           const r = game.trapDoor();
           if (r === 'used') { game.say('THE TRAP DOOR DROPS YOU!', `YOU LAND ON FLOOR ${game.floor}.`); saveNow(); }
-          else game.say(r === 'locked' ? 'YOU NEED THE MATCHING KEY.' : 'THERE IS NO TRAP DOOR HERE.');
+          else if (r === 'locked') game.messages = game.trapLines(game.trapHere());
+          else game.say('THERE IS NO TRAP DOOR HERE.');
         }
         else if (k === 'T') game.wait();
         else if (k === 'U') { const shop = game.up(); if (shop) LOCATIONS[shop](); }

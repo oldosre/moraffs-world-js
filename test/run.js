@@ -445,6 +445,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   const mk = (seed = 1) => { const r = new Rng(seed); return makeCharacter(r, { name: 'Q', raceIndex: 0, race: races[0], classIndex: 0, profile: rollProfile(r, races[0]) }); };
   const game = (p, seed = 9) => new Game(files, 0, { rng: new Rng(seed), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
   const { QUEST_FLOORS, enhanceWeapon } = await import('../src/engine/quest.js');
+  const loot = await import('../src/engine/loot.js');
   const { serialize: ser, restore: res } = await import('../src/engine/save.js');
   t5('each quest floor holds its dragon until slain; the lair is remembered', () => {
     const p = mk(), g = game(p);
@@ -490,7 +491,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     g.cheats.freeItems = true; p.items.healPotion = 0; p.hp = 1;
     assert.ok(g.useItem('healPotion')); assert.equal(p.hp, p.hpMax); assert.equal(p.items.healPotion, 0);
     const h = res(ser(g), files, { rng: new Rng(1), bestiary: best, tables });
-    assert.deepEqual(h.cheats, { god: true, ghost: true, float: false, freeItems: true });
+    assert.deepEqual(h.cheats, { god: true, ghost: true, float: false, freeItems: true, keys: false });
   });
   t5('the gauntlet adds to the player\'s hit score', () => {
     const w = readWeapons(exe), p = { level: 1, str: 1, luck: 1, combatBonus: 0, weapon: 0, gauntlet: 0, eff: {} };
@@ -542,5 +543,21 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
       assert.ok(light > 0 && heavy > light * 2, `${light} vs ${heavy}`);
     });
   }
+  t5('trap doors: key or cheat needed; landing is 10..69 x 10..99', () => {
+    const { rollTreasure } = loot;
+    const plain = best.types.findIndex((t) => !t.drain), drainer = best.types.findIndex((t) => t.drain > 0);
+    const p = mk(), r = new Rng(2);
+    for (let i = 0; i < 300; i++) rollTreasure(r, p, { level: 30 }, best.types[plain], 30, tables.armor);
+    assert.equal(p.keys[3], 0);
+    rollTreasure(r, p, { level: 30 }, best.types[drainer], 30, tables.armor); assert.equal(p.keys[3], 1);
+    const g = game(mk()); g.changeFloor(25);
+    let spot = null;
+    for (let y = 1; y < 109 && !spot; y++) for (let x = 1; x < 79; x++)
+      if (g.dungeon.trapdoorFloor(x, y, 25) >= 0 && g.dungeon.ladderDelta(x, y, 25) === 0 && !g.dungeon.rock(x, y, 25)) { spot = [x, y]; break; }
+    g.x = spot[0]; g.y = spot[1]; const t = g.trapHere();
+    assert.equal(g.trapDoor(), 'locked'); assert.equal(g.floor, 25);
+    g.cheats.keys = true; assert.equal(g.trapDoor(), 'used'); assert.equal(g.floor, t);
+    assert.ok(g.x >= 10 && g.x < 70 && g.y >= 10 && g.y < 100 && !g.dungeon.rock(g.x, g.y, t));
+  });
   console.log(`${n} quest tests passed`);
 }
