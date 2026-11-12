@@ -159,3 +159,29 @@ export function readHints(buf) {
   for (let i = 0; i + 8 <= lines.length; i += 8) out.push(lines.slice(i, i + 8));
   return out;
 }
+
+/**
+ * A numbered help file (n.HLP), as 04C1:8FD8 reads it: one of "rgbynow"
+ * sets the colour of what follows, a newline ends a row, 'e' ends a page,
+ * and a second 'e' straight after a page ends the file.
+ * Returns pages of { row, text, color }.
+ */
+export function readHelp(buf) {
+  if (!buf) return [];
+  const COL = { r: 6, g: 8, b: 3, y: 4, n: 7, o: 5, w: 15 };
+  const pages = [];
+  let i = 0, color = 15;
+  const next = () => (i < buf.length ? String.fromCharCode(buf[i++]) : 'e');
+  for (;;) {
+    const page = []; let row = 0, line = '', c;
+    do {
+      c = next();
+      if (c in COL) color = COL[c];
+      else if (c === '\n') { const t = line.replace(/\r/g, ''); if (t.length) page.push({ row, text: t, color }); row++; line = ''; }
+      else line += c;
+    } while (c !== 'e');
+    pages.push(page);
+    if (next() === 'e' || next() === 'e' || i >= buf.length) break;
+  }
+  return pages;
+}

@@ -36,7 +36,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.15 — floor limits, more cheats)
+## Status (v0.16 — wilderness, dungeon numbers, vanilla saves)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -204,9 +204,36 @@ no spell points and regardless of class; and the rise, sink and plunge
 spells and the floor slosher ignore their depth limits. The cheat menu
 moved to Ctrl+`` ` ``.
 
-Not yet: spell help pages, carrying weight (fast move and invisibility
-are recorded but have no effect yet),
-wilderness (WORLDMAP.BIN).
+v0.16 adds the wilderness. `U` on the town's exit square leads outside,
+where the landscape is grown from WORLDMAP.BIN exactly as WORLD does it
+(14A8:6331 and 14A8:5D06) and drawn with its oblique relief renderer and
+palette (14A8:6B5B, 14A8:66E9); DOSBox captures of the original match
+pixel for pixel. Cursor keys move one step, the number keys or Shift with a
+cursor key move three, `W` shows the whole continent, `H` or F1 shows the
+original help page (24.HLP, read from your game folder) and `Q` saves and
+quits. Water needs a boat, and leaving the boat loses it, as in the
+original. Each 256x128 stretch of land may hold a `D`; `E` beside it enters
+that dungeon, whose number comes from the stretch's position by WORLD's own
+formula. The dungeon number picks every floor's layout from DUNG.BIN, so a
+dungeon is the same each time you go back, and it also sets the usual
+monster mix of its floors (04C1:486D). Unlike the original, which forgets
+your maps when you change dungeon, each dungeon's map memory is kept. A
+raise contract remembers the dungeon it was bought in and brings you back
+to that temple. Saves made in the wilderness resume there.
+
+Money piles now use WORLD's own formula (14A8:BDB5), which is very generous
+on deep floors. The cheat menu has a "smaller money drops" option that
+divides every pile by ten.
+
+Vanilla saves: **Import saves** also accepts the DOS game's character files
+(the files named 0 to 9 in its folder); the file name picks the slot.
+**Export vanilla** writes each slot back out as a DOS character file. Map
+memory and monsters are not part of those files, so they start fresh.
+Fields this engine does not use are carried through unchanged when a file
+was imported. JSON export and import work as before.
+
+Not yet: spell help pages; fast move and invisibility are recorded but have
+no effect yet.
 
 Values come from the original EXE, so a few differ from the native port,
 which rebalances some entries (e.g. Demon damage, quest-dragon saves).
@@ -232,6 +259,11 @@ src/engine/equipment.js  class restrictions, save upgrades
 src/engine/town.js       store, temple, bank, inn rules
 src/engine/loot.js       post-kill treasure stages
 src/engine/spells.js     spellbooks, spell effects, effect timers
+src/engine/weight.js     carrying weight and dropping
+src/engine/quest.js      dragon quest
+src/engine/vanilla.js    DOS character files
+src/engine/wilderness.js landscape, entrances, boats, dungeon numbers
+src/engine/wildrender.js wilderness relief and palette
 src/engine/scene.js  one view: walls, floor/ceiling, sprites (WORLD's renderer)
 src/engine/strokefont.js  WORLD's vector text
 src/engine/render.js four-way layout and map window

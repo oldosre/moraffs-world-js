@@ -1,5 +1,5 @@
 // Browser bootstrap: load the player's original files, then run the screens.
-import { ExeImage, readWeapons, readArmor, readRaces, readMonsters, readPicSlotFlags, readTownLists, readSpellNames, readStatsText, readHints } from './data/exe.js';
+import { ExeImage, readWeapons, readArmor, readRaces, readMonsters, readPicSlotFlags, readTownLists, readSpellNames, readStatsText, readHints, readHelp } from './data/exe.js';
 import { splitPicFile, picRuns, decodePic } from './data/pic.js';
 import { Font } from './data/font.js';
 import { buildPalette, cyclePalette, CYCLE_HZ, C } from './data/palette.js';
@@ -11,7 +11,9 @@ import { Game } from './engine/game.js';
 import { Rng } from './engine/rng.js';
 import { Bestiary } from './engine/monsters.js';
 import { rollProfile, makeCharacter, STAT_KEYS } from './engine/character.js';
-import { SaveStore, serialize, restore, SLOTS } from './engine/save.js';
+import { SaveStore, serialize, restore, SLOTS, vanillaToSave, saveToVanilla } from './engine/save.js';
+import { RECORD_SIZE } from './engine/vanilla.js';
+import { upgradeCharacter } from './engine/equipment.js';
 import { weaponAllowed, armorAllowed } from './engine/equipment.js';
 import * as Town from './engine/town.js';
 import { takeStones, STONES, PILLS, ITEM_NAMES, SPELL_FAMILY, monsterXp } from './engine/loot.js';
@@ -19,9 +21,12 @@ import { CAT, SOURCE, CAT_NAMES, CREATE, available, canReadBook, PILL_EFFECT } f
 import { CLASS, experienceForLevel } from './engine/character.js';
 import { enhanceWeapon } from './engine/quest.js';
 import { loadedWeight, tooHeavyForStones, dropItem, COINS } from './engine/weight.js';
+import { Wilderness, overview, stepFor, boatPrice, arrival } from './engine/wilderness.js';
+import { drawRelief, wildPalette, markerAt } from './engine/wildrender.js';
 
 const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC', 'WALL.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
+const OPTIONAL = ['24.HLP'];   // the wilderness help page
 
 async function fetchFiles() {
   const out = {};
@@ -29,6 +34,9 @@ async function fetchFiles() {
     const r = await fetch(`game/${name}`);
     if (!r.ok) throw new Error(`${name} not found in the game folder (HTTP ${r.status})`);
     out[name] = new Uint8Array(await r.arrayBuffer());
+  }
+  for (const name of OPTIONAL) {
+    try { const r = await fetch(`game/${name}`); if (r.ok) out[name] = new Uint8Array(await r.arrayBuffer()); } catch { /* optional */ }
   }
   return out;
 }
@@ -47,6 +55,8 @@ export function loadAssets(f) {
     dung: f['DUNG.BIN'],
     statsText: readStatsText(exe),
     hints: readHints(f['H.BIN']),
+    worldmap: f['WORLDMAP.BIN'],
+    wildHelp: readHelp(f['24.HLP']),
   };
 }
 
@@ -87,7 +97,8 @@ export async function boot(canvas, status, filesOverride) {
     try { store.write(slot, serialize(game)); return true; }
     catch (err) { game.say('SAVE FAILED:', String(err.message ?? err).toUpperCase().slice(0, 40)); return false; }
   }
-  const mw = (window.mw = { A, rng, store, get game() { return game; }, get screen() { return screen; }, cr: () => cr,
+  const vanilla = { RECORD_SIZE, toSave: (buf) => vanillaToSave(buf, A.tables.races), fromSave: (s) => saveToVanilla(s, loadedWeight(upgradeCharacter(structuredClone(s.player)), A.tables)) };
+  const mw = (window.mw = { A, rng, store, vanilla, get game() { return game; }, get wild() { return wild; }, get screen() { return screen; }, cr: () => cr,
     get slot() { return slot; }, saveNow, refresh: () => draw(),
     uiState: () => (ui ? { kind: ui.kind, first: ui.head?.[0]?.[0] ?? '' } : null) });
 
@@ -184,6 +195,7 @@ export async function boot(canvas, status, filesOverride) {
   }
 
   function draw() {
+    if (screen === 'wild') { drawWild(); present(); return; }
     if (screen === 'map') {
       video.palette = buildPalette(game.floor);
       video.clear(0);
@@ -254,9 +266,10 @@ export async function boot(canvas, status, filesOverride) {
   // Entries 64..255 rotate continuously, as WORLD does while it waits for
   // input; only the palette lookup is redone, not the scene.
   let base = null, shown = -1;
-  function present() {
+  function present(force = false) {
     if (base !== video.palette) { base = video.palette; shown = -1; }
-    const step = Math.floor(performance.now() * CYCLE_HZ / 1000);
+    if (force) shown = -1;
+    const step = screen === 'wild' ? 0 : Math.floor(performance.now() * CYCLE_HZ / 1000);
     if (step === shown) return;
     shown = step;
     const saved = video.palette;
@@ -413,7 +426,102 @@ export async function boot(canvas, status, filesOverride) {
       saveNow();
     }, { money: true });
   }
-  function exitTop() { message(['THE WILDERNESS IS NOT', 'AVAILABLE IN THIS BUILD YET.']); }
+  // 04C1:7B4F: the town's edge offers the way out (option 1 enters 14A8:8235).
+  function exitTop() {
+    menu([['THE EDGE OF TOWN', 4], ['BEYOND THE GATE LIES THE WILDERNESS.', 7]],
+      [{ text: 'GO OUT INTO THE WILDERNESS' }, { text: 'STAY IN TOWN' }], (n) => { ui = null; if (n === 0) enterWild(); });
+  }
+
+  // ---- the wilderness (14A8:8235) ----
+  // wv: { over: overview grid or null, help: page index or -1, prompt: {lines, onKey} or null }
+  let wild = null, wv = null, wildBase = null;
+  const wildPal = wildPalette();
+  function enterWild() {
+    game.inWild = true;
+    wild = new Wilderness(A.worldmap, game.wild);
+    wv = { over: null, help: -1, prompt: null };
+    wildBase = null;
+    screen = 'wild';
+    saveNow();
+  }
+  // Prompts use the eight-line pane WORLD uses for hints (04C1:216B).
+  const wildPrompt = (lines, onKey) => { wv.prompt = { lines, onKey }; wildBase = null; };
+  function drawWildBase() {
+    video.palette = wildPal;
+    video.clear(0);
+    const g = wv.over ?? wild.grid;
+    drawRelief(video, g);
+    // Each step blots out the X it leaves behind, until the next full redraw.
+    if (!wv.over && wv.help < 0 && !wv.prompt) for (const [lx, ly, boat] of wild.trail) mark(g, lx, ly, 'X', 0, boat);
+    if (wv.help >= 0) {
+      video.fill(Math.trunc(0x2ce * 1023 / 1599), 0, W, H, 0);   // 04C1:8F95
+      for (const { row, text, color } of A.wildHelp[wv.help] ?? []) D(0x2d0, row * 0x28, text, color);
+    }
+    if (wv.prompt) wv.prompt.lines.forEach((l, i) => D(0, 0x28 + i * 0x32, l, 5));
+    wildBase = video.px.slice();
+  }
+  // 14A8:7E52: the marker's pixel position is scaled to design units for the stroke font.
+  function mark(g, lx, ly, ch, color, sea = false) {
+    const [x, y] = markerAt(g, lx, ly, sea);
+    D(Math.trunc(x * 0x63f / 1023), Math.trunc(y * 0x4af / 767), ch, color, ch === 'D' ? 1 : 0);
+  }
+  function drawWild() {
+    if (!wildBase) drawWildBase();
+    video.px.set(wildBase);
+    // The player's X cycles through every colour while WORLD waits for a key.
+    const spin = Math.floor(performance.now() / 15) & 255;
+    if (wv.over) {
+      mark(wv.over, Math.trunc(wild.x / 64), Math.trunc(wild.y / 64), 'O', 1);
+      mark(wv.over, Math.trunc(wild.x / 64), Math.trunc(wild.y / 64), 'X', 15);
+    } else if (wv.help < 0) {
+      if (wild.door) mark(wild.grid, wild.door[0], wild.door[1], 'D', 1);
+      const [lx, ly] = wild.local();
+      mark(wild.grid, lx, ly, 'X', spin, !!wild.boat);
+    }
+  }
+  function leaveWild() {
+    const r = arrival(A.dung, wild.dungeonHere());
+    const was = game.dungeon.number;
+    game.wild = wild.state;
+    game.enterFromWild(r.id, r.x, r.y);
+    wild = null; wv = null; wildBase = null;
+    screen = 'explore';
+    saveNow();
+    game.say(r.id === was ? 'YOU RETURN TO THE DUNGEON TOWN.' : 'YOU ENTER A NEW DUNGEON TOWN.', `DUNGEON NUMBER ${r.id}.`);
+  }
+  function wildKey(e, k) {
+    if (wv.prompt) { const pr = wv.prompt; wv.prompt = null; wildBase = null; pr.onKey(k); return; }
+    if (wv.help >= 0) {   // any key turns the page
+      wv.help++; if (wv.help >= A.wildHelp.length) wv.help = -1;
+      wildBase = null; return;
+    }
+    if (wv.over) { wv.over = null; wildBase = null; return; }
+    const lower = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (lower === 'w') { wv.over = overview(A.worldmap); wildBase = null; return; }
+    if (lower === 'h' || e.key === 'F1') { if (A.wildHelp.length) { wv.help = 0; wildBase = null; } return; }
+    if (lower === 'q') { game.wild = wild.state; if (saveNow()) { game = null; wild = null; slot = -1; screen = 'slots'; notice = 'GAME SAVED.'; } return; }
+    if (lower === 'e') { if (wild.canEnter()) leaveWild(); return; }
+    let st = stepFor(e.key);
+    if (!st) return;
+    // Shift with a cursor key is the quick step, as Shift+keypad gives the digits in DOS.
+    if (e.shiftKey && e.key.length > 1) st = st.map((d) => d * 3);
+    const p = game.player, price = boatPrice(game.floor);
+    const r = wild.move(st[0], st[1], p.jewels, game.floor);
+    if (r === 'buyBoat' || r === 'noMoney') {
+      const head = ['YOU NEED A BOAT TO CROSS', 'THE WATER. ONE COSTS', `${price} JEWEL STONES.`];
+      if (r === 'buyBoat') wildPrompt([...head, 'PRESS B TO BUY ONE, OR ANY', 'OTHER KEY TO STAY ASHORE.'], (key) => {
+        if (key === 'B') { p.jewels -= price; wild.boat = 1; game.wild = wild.state; saveNow(); }
+      });
+      else wildPrompt([...head, 'YOU CANNOT AFFORD IT YET.', '', 'HIT ANY KEY.'], () => {});
+    } else if (r === 'leaveBoat') {
+      wildPrompt(['LAND AHEAD. GO ASHORE AND', 'LEAVE THE BOAT BEHIND?', 'IT MAY NOT BE THERE LATER.', 'PRESS L TO LEAVE IT, OR ANY', 'OTHER KEY TO STAY ABOARD.'], (key) => {
+        if (key === 'L') { wild.boat = 0; wild.move(st[0], st[1], p.jewels, game.floor); game.wild = wild.state; }
+      });
+    } else if (r) {
+      game.wild = wild.state;
+      wildBase = null;
+    }
+  }
   const LOCATIONS = [null, shop, temple, bank, inn, exitTop];
 
   // ---- treasure after a kill ----
@@ -494,7 +602,8 @@ export async function boot(canvas, status, filesOverride) {
   const CHEATS = [['god', 'GOD MODE (MONSTERS CANNOT HURT YOU)'], ['ghost', 'WALK THROUGH WALLS AND MONSTERS'],
     ['float', 'FLOAT OVER HIDDEN PITS'], ['freeItems', 'USE MAGIC ITEMS WITHOUT HAVING THEM'],
     ['keys', 'USE TRAP DOORS WITHOUT KEYS'], ['oneHit', 'F ALWAYS HITS AND KILLS'],
-    ['freeSpells', 'CAST ANY SPELL WITHOUT BOOK OR SP'], ['travel', 'NO DEPTH LIMIT ON RISE, SINK, SLOSHER']];
+    ['freeSpells', 'CAST ANY SPELL WITHOUT BOOK OR SP'], ['travel', 'NO DEPTH LIMIT ON RISE, SINK, SLOSHER'],
+    ['lessMoney', 'SMALLER MONEY DROPS (A TENTH OF VANILLA)']];
   function cheatMenu() {
     menu([['CHEATS', 6], ['PICK ONE TO TURN IT ON OR OFF.', 7]],
       CHEATS.map(([k, t]) => ({ text: `${game.cheats[k] ? 'ON ' : 'OFF'} ${t}`, color: game.cheats[k] ? 8 : 13 })), (n) => {
@@ -626,7 +735,10 @@ export async function boot(canvas, status, filesOverride) {
     const sv = store.read(i);
     slot = i;
     if (sv) {
-      try { game = restore(sv, { dung: A.dung }, ctx()); screen = 'explore'; game.say(`WELCOME BACK, ${game.player.name}.`); }
+      try {
+        game = restore(sv, { dung: A.dung }, ctx()); screen = 'explore'; game.say(`WELCOME BACK, ${game.player.name}.`);
+        if (game.inWild) enterWild();   // 04C1:AB14: a game saved outdoors resumes outdoors
+      }
       catch (err) { notice = `SLOT ${i} IS DAMAGED: ${String(err.message).toUpperCase()}`; slot = -1; }
     } else screen = 'intro';
   }
@@ -682,6 +794,9 @@ export async function boot(canvas, status, filesOverride) {
         }
         break;
       case 'summary': startGame(); break;
+      case 'wild':
+        if (['PageUp', 'PageDown', 'Home', 'End', 'F1'].includes(e.key)) e.preventDefault();
+        wildKey(e, k); break;
       case 'map': screen = 'explore'; break;
       case 'stats': screen = 'explore'; break;
       case 'dead': screen = 'slots'; game = null; slot = -1; break;
@@ -722,7 +837,7 @@ export async function boot(canvas, status, filesOverride) {
     draw();
   });
   setInterval(() => { if (screen === 'name') draw(); }, 400);
-  (function tick() { present(); requestAnimationFrame(tick); })();
+  (function tick() { if (screen === 'wild') drawWild(); present(screen === 'wild'); requestAnimationFrame(tick); })();
   draw();
   return mw;
 }

@@ -298,7 +298,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   t3('temple heals, sets a raise contract, and refuses when broke', () => {
     const p = mkP(0); p.jewels = 10000; p.hp = 1;
     assert.ok(Town.templeService(new Rng(1), p, lists, 2, { floor: 0, x: 3, y: 4 }, 0)); assert.equal(p.hp, p.hpMax);
-    p.raise = null; Town.templeService(new Rng(1), p, lists, 5, { floor: 0, x: 3, y: 4 }, 25); assert.deepEqual(p.raise, { floor: 0, x: 3, y: 4 });
+    p.raise = null; Town.templeService(new Rng(1), p, lists, 5, { floor: 0, x: 3, y: 4 }, 25); assert.deepEqual(p.raise, { floor: 0, x: 3, y: 4, dungeon: 0 });
     p.jewels = 0; assert.equal(Town.templeService(new Rng(1), p, lists, 2, {}, 0), null);
   });
   t3('bank converts stones at the original rates', () => {
@@ -523,7 +523,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     g.cheats.freeItems = true; p.items.healPotion = 0; p.hp = 1;
     assert.ok(g.useItem('healPotion')); assert.equal(p.hp, p.hpMax); assert.equal(p.items.healPotion, 0);
     const h = res(ser(g), files, { rng: new Rng(1), bestiary: best, tables });
-    assert.deepEqual(h.cheats, { god: true, ghost: true, float: false, freeItems: true, keys: false, oneHit: false, freeSpells: false, travel: false });
+    assert.deepEqual(h.cheats, { god: true, ghost: true, float: false, freeItems: true, keys: false, oneHit: false, freeSpells: false, travel: false, lessMoney: false });
   });
   t5('the gauntlet adds to the player\'s hit score', () => {
     const w = readWeapons(exe), p = { level: 1, str: 1, luck: 1, combatBonus: 0, weapon: 0, gauntlet: 0, eff: {} };
@@ -631,7 +631,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     p.sp = 0; p.cls = 0;
     assert.ok(!g.canUse(2, 4, S2.BOOK)); g.cheats.freeSpells = true; assert.ok(g.canUse(2, 4, S2.BOOK));
     const names = exeMod.readSpellNames(exe); const r = g.cast(2, 4, S2.BOOK, names); assert.ok(r.ok); assert.equal(p.sp, 0);
-    g.changeFloor(100); p.spells[1].fill(1);
+    g.changeFloor(100); g.monsters = []; p.spells[1].fill(1);
     assert.ok(!g.cast(1, 11, S2.BOOK, names).ok || g.floor === 100);
     g.cheats.travel = true; assert.ok(g.cast(1, 11, S2.BOOK, names).ok); assert.equal(g.floor, 101);
     p.items.slosher = 1; g.useItem('slosher'); assert.equal(g.floor, 102);
@@ -643,4 +643,84 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   const { VERSION } = await import('../src/version.js');
   const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(VERSION, pkg.version); console.log('ok - version label matches package.json');
+}
+
+{
+  const V = await import('../src/engine/vanilla.js');
+  const SV = await import('../src/engine/save.js');
+  const races = readRaces(exe);
+  const r = new Rng(12);
+  const p = makeCharacter(r, { name: 'VANILLA', raceIndex: 2, race: races[2], classIndex: 4, profile: rollProfile(r, races[2]) });
+  p.level = 37; p.xp = 123456789.5; p.stones.gold = 4321; p.jewels = 99999; p.bank = 7; p.weapons[5] = 2; p.weapon = 5; p.wEnchant[5] = 9;
+  p.armors[3] = 1; p.armor = 3; p.keys[4] = 1; p.quest = 5; p.lairs = Array.from({ length: 8 }, () => [0, 0]); p.lairs[2] = [40, 61]; p.spells[2][7] = 1; p.scrolls[1][3] = 12;
+  p.pills[4] = 3; p.items.grenade = 2; p.eff.protect = 2; p.eff.protectTurns = 33; p.gauntlet = 12; p.raise = null;
+  const bytes = V.writeVanilla(p, { floor: 17, x: 40, y: 61, dungeon: 1234, facing: 3 });
+  assert.equal(bytes.length, 0x928);
+  const back = V.readVanilla(bytes);
+  for (const k of ['name', 'race', 'cls', 'sex', 'level', 'xp', 'hp', 'hpMax', 'str', 'luck', 'jewels', 'bank', 'weapon', 'armor', 'quest', 'gauntlet', 'raise'])
+    assert.deepEqual(back.player[k], p[k], k);
+  assert.deepEqual([back.floor, back.x, back.y, back.dungeon, back.facing], [17, 40, 61, 1234, 3]);
+  assert.equal(back.player.stones.gold, 4321); assert.equal(back.player.wEnchant[5], 9); assert.equal(back.player.keys[4], 1);
+  assert.deepEqual(back.player.lairs[2], [40, 61]); assert.equal(back.player.spells[2][7], 1); assert.equal(back.player.scrolls[1][3], 12);
+  assert.equal(back.player.eff.protectTurns, 33);
+  const again = V.writeVanilla(back.player, { floor: 17, x: 40, y: 61, dungeon: 1234, facing: 3, loaded: new DataView(bytes.buffer).getInt16(0x41, true) });
+  assert.deepEqual([...again], [...bytes]);
+  const save = SV.vanillaToSave(bytes, races);
+  assert.equal(save.player.raceName, races[2].name);
+  assert.deepEqual([...SV.saveToVanilla(save, new DataView(bytes.buffer).getInt16(0x41, true))], [...bytes]);
+  // a character saved by the DOS game itself, if one is in MW_DIR
+  const real = ['0', '1', '2'].map((n) => path.join(dir, n)).find((f) => fs.existsSync(f) && fs.statSync(f).size === 0x928);
+  if (real) { const g = V.readVanilla(fs.readFileSync(real)); assert.ok(g.player.name.length > 0 && g.player.hpMax > 0); }
+  console.log('ok - vanilla character files round-trip' + (real ? ' (and a DOS-made file reads)' : ''));
+}
+
+{
+  // Wilderness.  The expected values were checked against DOSBox captures of
+  // the original: the relief and the 'W' overview matched pixel for pixel.
+  const W = await import('../src/engine/wilderness.js');
+  const SV = await import('../src/engine/save.js');
+  const { Game } = await import('../src/engine/game.js');
+  const map = new Uint8Array(fs.readFileSync(path.join(dir, 'WORLDMAP.BIN')));
+  const dung = new Uint8Array(fs.readFileSync(path.join(dir, 'DUNG.BIN')));
+  const fnv = (a) => { let x = 0x811c9dc5; for (const b of a) { x ^= b & 255; x = Math.imul(x, 0x01000193) >>> 0; } return x.toString(16); };
+  const w = new W.Wilderness(map);
+  assert.deepEqual(w.origin, [0x800, 0x580]); assert.deepEqual(w.door, [98, 24]); assert.deepEqual(w.local(), [98, 23]);
+  assert.equal(fnv(w.grid), '82edfdf5'); assert.equal(fnv(W.overview(map)), 'df20e85f');
+  assert.equal(fnv(new W.Wilderness(map, { x: 0x1234, y: 0xabc }).grid), '154799a0');
+  assert.equal(fnv(W.chunk(map, 0x800, 0x580)), fnv(W.chunk(map, 0x800, 0x580)));   // the same every time
+  assert.ok(w.canEnter()); assert.equal(w.dungeonHere(), 58);
+  assert.deepEqual(W.arrival(dung, 58), { id: 58, x: 77, y: 73 });   // DOSBox lands in the same square
+  assert.equal(new W.Wilderness(map, { x: 0x1234, y: 0xabc }).door, null);
+  assert.equal(W.boatPrice(0), 10001);
+  assert.deepEqual(W.wrap({ x: 0x3f, y: 0x1f81 }), { x: 0x3f, y: 1 }); assert.deepEqual(W.wrap({ x: 0x3f81, y: 0x41 }), { x: 1, y: 0x41 });
+  // Walking: a step onto water asks for a boat; with one you sail.
+  const sea = new W.Wilderness(map); let wet = null;
+  for (let y = 1; y < W.CH - 1 && !wet; y++) for (let x = 1; x < W.CW - 1; x++)
+    if (sea.heightAt(x, y) < 0 && sea.heightAt(x - 1, y) > 0) { wet = [x - 1, y]; break; }
+  assert.ok(wet);
+  {
+    sea.x = sea.origin[0] + wet[0]; sea.y = sea.origin[1] + wet[1];
+    assert.equal(sea.move(1, 0, 0), 'noMoney'); assert.equal(sea.move(1, 0, 20000), 'buyBoat');
+    sea.boat = 1; assert.equal(sea.move(1, 0, 0), 'moved'); assert.equal(sea.move(-1, 0, 0), 'leaveBoat');
+  }
+  // Dungeons keep their own map memory; the save carries the wilderness.
+  const races = readRaces(exe), r = new Rng(3);
+  const p = makeCharacter(r, { name: 'WANDERER', raceIndex: 0, race: races[0], classIndex: 0, profile: rollProfile(r, races[0]) });
+  const g = new Game({ dung }, 0, { rng: new Rng(4), player: p, start: { x: 0x38, y: 0x3c } });
+  g.visited[5] = 1; g.wild = { x: 0x900, y: 0x600, boat: 1 }; g.inWild = true;
+  g.enterFromWild(58, 77, 73);
+  assert.equal(g.dungeon.number, 58); assert.equal(g.visited[5], 0); assert.ok(g.archive.has(0));
+  const s = SV.serialize(g); assert.deepEqual(s.wild, { x: 0x900, y: 0x600, boat: 1 }); assert.equal(s.inWild, false);
+  const g2 = SV.restore(JSON.parse(JSON.stringify(s)), { dung }, { rng: new Rng(5) });
+  assert.equal(g2.dungeon.number, 58); assert.deepEqual(g2.wild, { x: 0x900, y: 0x600, boat: 1 });
+  g2.enterFromWild(0, 0x38, 0x3c); assert.equal(g2.maps.get(0)[5], 1);
+  // A raise contract brings you back to the temple of the dungeon it was bought in.
+  g2.player.raise = { floor: 0, x: 0x38, y: 0x3c, dungeon: 58 }; g2.dead = true;
+  assert.ok(g2.raiseDead()); assert.equal(g2.dungeon.number, 58);
+  const V = await import('../src/engine/vanilla.js');
+  const back = V.readVanilla(V.writeVanilla(g2.player, { floor: 0, x: 1, y: 1, dungeon: -7, wild: { x: 0x900, y: 0x600, boat: 1 }, inWild: true }));
+  assert.equal(back.dungeon, -7); assert.equal(back.inWild, true); assert.deepEqual(back.wild, { x: 0x900, y: 0x600, boat: 1 });
+  g2.player.raise = { floor: 0, x: 0x38, y: 0x3c, dungeon: 58 };
+  assert.deepEqual(V.readVanilla(V.writeVanilla(g2.player, { floor: 0, x: 1, y: 1 })).player.raise, { floor: 0, x: 0x38, y: 0x3c, dungeon: 58 });
+  console.log('ok - wilderness terrain, entrances, boats and dungeon numbers');
 }

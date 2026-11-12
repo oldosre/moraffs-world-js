@@ -22,7 +22,7 @@ export class Game {
     // monsters), float (hidden pits do not drop you), freeItems (use any
     // magic item without owning or using it up).
     this.cheats = { god: false, ghost: false, float: false, freeItems: false, keys: false,
-      oneHit: false, freeSpells: false, travel: false, ...(ctx.cheats ?? {}) };
+      oneHit: false, freeSpells: false, travel: false, lessMoney: false, ...(ctx.cheats ?? {}) };
     this.monsterCache = new Map();
     this.combat = null; // last exchange {lines}
     this.dead = false;
@@ -34,6 +34,11 @@ export class Game {
     this.pits = new Map(); // floor -> Set of x,y discovered chutes
     this.messages = [];
     this.monsters = [];
+    // Wilderness position (WORLD C8EA/C8EC/C8F2) and whether you are out there (C8EE).
+    this.wild = { x: 0x862, y: 0x597, boat: 0, ...(ctx.wild ?? {}) };
+    this.inWild = !!ctx.inWild;
+    // Map memory of the other dungeons you have visited, by dungeon number.
+    this.archive = new Map();
     if (ctx.start) { this.x = ctx.start.x; this.y = ctx.start.y; if (this.dungeon.rock(this.x, this.y, 0)) this.relocate(); this.resetView(); }
     else this.enterAtExit();
   }
@@ -175,7 +180,7 @@ export class Game {
     const t = this.bestiary.types[m.type];
     const i = this.monsters.indexOf(m);
     if (i >= 0) this.monsters.splice(i, 1);
-    this.loot = rollTreasure(this.rng, this.player, m, t, this.floor, this.tables.armor);
+    this.loot = rollTreasure(this.rng, this.player, m, t, this.floor, this.tables.armor, { moneyScale: this.cheats.lessMoney ? 10 : 1 });
     lines.push(`THE ${t.name} IS DEAD!`);
     // 14A8:DBCC: a quest dragon's prize follows the ordinary treasure.
     const step = questStep(m.type);
@@ -348,6 +353,37 @@ export class Game {
   }
 
   resetView() { this.useFloorMap(); this.mapOrigin = null; this.reveal(); }
+
+  /**
+   * Arrive in town of dungeon `id` at (x, y), coming in from the wilderness.
+   * A different dungeon brings different floors: WORLD then throws away its
+   * monster files (04C1:70EF).  It also forgets the maps; here each
+   * dungeon's map memory is kept, so going back shows what you had seen.
+   */
+  enterFromWild(id, x, y) {
+    this.switchDungeon(id);
+    if (this.player?.eff) clearBattleEffects(this.player);
+    this.inWild = false;
+    this.floor = 0; this.x = x; this.y = y;
+    this.target = null; this.announced = -1;
+    this.resetView();
+    this.loadMonsters();
+  }
+
+  switchDungeon(id) {
+    if (id !== this.dungeon.number) {
+      this.maps?.set(this.floor, this.visited);
+      this.archive.set(this.dungeon.number, { maps: this.maps ?? new Map(), pits: this.pits });
+      const back = this.archive.get(id);
+      this.archive.delete(id);
+      this.dungeon = new Dungeon(this.dungeon.data, id);
+      this.maps = back?.maps ?? new Map();
+      this.pits = back?.pits ?? new Map();
+      this.monsterCache = new Map();
+      this.snapFloor = -1;
+      this.monsters = [];
+    }
+  }
 
   /** Start on floor 0 at the wilderness exit nearest the map centre. */
   enterAtExit() {
@@ -539,6 +575,8 @@ export class Game {
     if (p.con > 1) p.con--;
     p.hp = p.hpMax; p.sp = p.spMax; p.poisoned = 0; p.diseased = 0;
     this.dead = false;
+    // 04C1:726F: a contract bought in another dungeon takes you back to that dungeon's temple.
+    if (Number.isInteger(r.dungeon)) this.switchDungeon(r.dungeon);
     this.floor = -1; this.changeFloor(Math.max(0, Math.min(250, r.floor)));
     this.x = Math.min(MAP_W - 1, r.x); this.y = Math.min(MAP_H - 1, r.y);
     if (this.dungeon.rock(this.x, this.y, this.floor) || this.monsterAt(this.x, this.y)) this.relocate();

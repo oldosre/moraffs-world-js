@@ -23,7 +23,8 @@
 <canvas id="screen" width="1024" height="768" tabindex="0"></canvas>
 <div id="saves" hidden>
   <button id="exportBtn" type="button">Export saves</button>
-  <label>Import saves<input id="importFile" type="file" accept=".json,application/json"></label>
+  <label title="JSON backups, or a vanilla DOS character file (named 0, 1, 2 ...)">Import saves<input id="importFile" type="file"></label>
+  <button id="exportVanillaBtn" type="button" title="One DOS character file per slot, named by slot number">Export vanilla</button>
   <span id="saveMsg"></span>
   <span id="ver" style="opacity:.5;margin-left:1em"></span>
 </div>
@@ -50,11 +51,37 @@
       saveMsg.textContent = `Exported ${n} save${n === 1 ? '' : 's'}.`;
       canvas.focus();
     };
+    document.getElementById('exportVanillaBtn').onclick = () => {
+      if (mw.game && mw.slot >= 0) mw.saveNow();
+      const done = [];
+      mw.store.list().forEach((s, i) => {
+        if (!s) return;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([mw.vanilla.fromSave(s)], { type: 'application/octet-stream' }));
+        a.download = String(i);
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        done.push(i);
+      });
+      saveMsg.textContent = done.length ? `Saved DOS character file${done.length > 1 ? 's' : ''} ${done.join(', ')}. Copy them into your Moraff's World folder.` : 'No saves to export.';
+      canvas.focus();
+    };
     document.getElementById('importFile').onchange = async (ev) => {
       const file = ev.target.files[0];
       ev.target.value = '';
       if (!file) return;
       try {
+        if (file.size === mw.vanilla.RECORD_SIZE) {
+          // a DOS character file: slot from its name ("3") or the first free one
+          const save = mw.vanilla.toSave(new Uint8Array(await file.arrayBuffer()));
+          let slot = /^\d$/.test(file.name) ? Number(file.name) : -1;
+          if (slot < 0) slot = mw.store.list().findIndex((s) => !s);
+          if (slot < 0) throw new Error('all ten slots are full');
+          if (mw.store.read(slot) && !confirm(`Slot ${slot} holds a save. Replace it with ${save.player.name}?`)) return;
+          mw.store.write(slot, save);
+          saveMsg.textContent = `Imported vanilla character ${save.player.name} into slot ${slot}.`;
+          mw.reloadSlots(); canvas.focus(); return;
+        }
         const data = JSON.parse(await file.text());
         const isBundle = data?.format?.endsWith('-bundle');
         if (isBundle && Object.keys(data.slots ?? {}).some((k) => mw.store.read(Number(k))) &&

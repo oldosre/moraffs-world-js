@@ -27,11 +27,18 @@ export class Bestiary {
     return floor >= 1 && !this.isQuest(t) && this.picIndex(t) >= 2 &&
       floor >= m.minL && floor <= this.maxFloor(t);
   }
-  pick(rng, floor, player = 0) {
-    let c = (player + 6) % 9;
+  /** A floor's usual type, which drifts from the dungeon number (04C1:486D). */
+  floorTheme(rng, dungeonNumber = 0) {
+    let c = (((dungeonNumber + 6) % 9) + 9) % 9;
+    while (rng.scaled(2) === 0) { c += rng.scaled(3) - 1; if (c < 0) c = 8; if (c > 8) c = 0; }
+    return c;
+  }
+  /** One monster's type: the theme, or now and then any of the first 9 or of all 104 (04C1:45BD). */
+  pick(rng, floor, theme = 6) {
     for (let guard = 0; guard < 1e6; guard++) {
-      if (Math.floor(rng.next() * 2 / 0x8000) === 1) c = Math.floor(rng.next() * 9 / 0x8000);
-      if (Math.floor(rng.next() * 3 / 0x8000) === 1) c = Math.floor(rng.next() * 104 / 0x8000);
+      let c = theme;
+      if (rng.scaled(2) === 1) c = rng.scaled(9);
+      if (rng.scaled(3) === 0) c = rng.scaled(104);
       if (this.valid(c, floor)) return c;
     }
     return 0;
@@ -70,6 +77,7 @@ export function generateFloor(rng, dungeon, bestiary, floor, avoid, player = nul
   const list = [];
   if (floor <= 0) return list;
   const taken = new Set();
+  const theme = bestiary.floorTheme(rng, dungeon.number);
   const dragon = dragonFor(player, floor);
   if (dragon >= 0) {
     const d = placeDragon(rng, dungeon, bestiary, floor, avoid, player, dragon);
@@ -81,7 +89,7 @@ export function generateFloor(rng, dungeon, bestiary, floor, avoid, player = nul
     const k = y * MAP_W + x;
     if (taken.has(k) || (x === avoid.x && y === avoid.y)) continue;
     taken.add(k);
-    const type = bestiary.pick(rng, floor);
+    const type = bestiary.pick(rng, floor, theme);
     const level = Math.max(1, floor + (rng.next() % 5) - 2);
     const cap = bestiary.hpCap(type, level);
     const hp = cap > 1 ? 1 + (rng.big() % cap) : 1;

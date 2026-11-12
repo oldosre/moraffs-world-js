@@ -35,7 +35,7 @@ export function templeService(rng, p, lists, choice, here, contractPrice) {
     case 2: p.hp = p.hpMax; return 'ALL WOUNDS HEALED.';
     case 3: p.poisoned = 0; return 'POISON CURED.';
     case 4: p.diseased = 0; return 'DISEASE CURED.';
-    default: p.raise = { floor: here.floor, x: here.x, y: here.y }; return 'RAISE CONTRACT IN EFFECT.';
+    default: p.raise = { floor: here.floor, x: here.x, y: here.y, dungeon: here.dungeon?.number ?? 0 }; return 'RAISE CONTRACT IN EFFECT.';
   }
 }
 
