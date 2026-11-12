@@ -724,3 +724,36 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   assert.deepEqual(V.readVanilla(V.writeVanilla(g2.player, { floor: 0, x: 1, y: 1 })).player.raise, { floor: 0, x: 0x38, y: 0x3c, dungeon: 58 });
   console.log('ok - wilderness terrain, entrances, boats and dungeon numbers');
 }
+
+{
+  // The 1992 view style.  Needs P1 from the Beginner's Version in MW_DIR.
+  // The expected hashes are of renders whose west, south and east views
+  // matched DOSBox captures of that version pixel for pixel.
+  const p1Path = path.join(dir, 'P1');
+  if (fs.existsSync(p1Path)) {
+    const { OldScene, continentColours } = await import('../src/engine/scene4.js');
+    const { splitPicFile, picRunsOld, P1_SLOTS } = await import('../src/data/pic.js');
+    const { Video } = await import('../src/engine/video.js');
+    const { designRect } = await import('../src/engine/render.js');
+    const { Dungeon } = await import('../src/engine/dungeon.js');
+    const recs = splitPicFile(new Uint8Array(fs.readFileSync(p1Path)));
+    assert.equal(recs.length, P1_SLOTS.length);
+    const bySlot = []; P1_SLOTS.forEach((s, i) => { bySlot[s] = picRunsOld(recs[i]); });
+    const D = new Dungeon(new Uint8Array(fs.readFileSync(path.join(dir, 'DUNG.BIN'))), 0);
+    const fnv = (a) => { let x = 0x811c9dc5; for (const b of a) { x ^= b; x = Math.imul(x, 0x01000193) >>> 0; } return x.toString(16); };
+    for (const [x, y, floor, want] of [[56, 60, 0, 'b55a24db'], [35, 19, 3, '3edc5e52'], [5, 23, 3, 'ebfc1db8']]) {
+      const v = new Video(); v.clear(0);
+      const sc = new OldScene(v, { ladderUp: bySlot[0], ladderDown: bySlot[1] });
+      for (const dir of [0, 2, 1, 3]) sc.draw({ x, y, floor, dir, dungeon: D, mark() {}, monsterAt: () => null }, designRect(0, dir));
+      assert.equal(fnv(v.px), want, `old view at ${x},${y} floor ${floor}`);
+    }
+    assert.deepEqual(continentColours(), { wall: 14, ceil: 13, side: 13 });
+    assert.deepEqual(continentColours(0x3000, 0x1800), { wall: 10, ceil: 12, side: 12 });
+    const b2 = new Bestiary(readMonsters(exe), readPicSlotFlags(exe));
+    const pixie = b2.types.findIndex((t) => t.name === 'PIXIE');
+    assert.equal(b2.valid(pixie, 5), false);
+    b2.addArt(b2.types[pixie].picSlot + 2, 99);
+    assert.equal(b2.picIndex(pixie), 99); assert.equal(b2.valid(pixie, 5), true); assert.equal(b2.valid(pixie, 40), false);
+    console.log('ok - 1992 view style matches the Beginner\'s Version; the Pixie comes back with P1');
+  } else console.log('skip - 1992 view style (no P1 in MW_DIR)');
+}

@@ -55,3 +55,35 @@ export function decodePic(rec, fill = 0) {
   });
   return out;
 }
+
+/**
+ * Runs as the 1992 version's blitter reads them (1738:00EF): each row ends
+ * where the next row's table entry points, and a zero run length is taken
+ * literally (it draws nothing).  Rows are arrays of [x, len, color].
+ */
+export function picRunsOld(rec) {
+  const n = rec.length - TABLE;
+  const at = (i) => rec[i * 2] | (rec[i * 2 + 1] << 8);   // entry 200 is the first word of the data
+  const rows = [];
+  for (let r = 0; r < PIC_H; r++) {
+    const runs = [];
+    rows.push(runs);
+    const start = at(r), end = at(r + 1);
+    if (start === end || start >= n) continue;
+    let p = TABLE + start;
+    const stop = TABLE + Math.min(end, n);
+    let x = rec[p++];
+    while (p < stop) {
+      const cmd = rec[p++];
+      let run, color;
+      if (cmd >= 0x20) { run = cmd >> 5; color = cmd & 0x1f; }
+      else { color = cmd; run = rec[p++] ?? 0; }
+      runs.push([x, run, color]);
+      x += run;
+    }
+  }
+  return rows;
+}
+
+/** Picture slots held in the 1992 version's P1, in file order (its DS:11D0 table). */
+export const P1_SLOTS = [0, 1, 2, 5, 6, 7, 9, 13, 15, 20, 21, 28, 29, 30, 31, 40, 41, 42, 45, 46, 47, 48, 49];

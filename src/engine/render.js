@@ -4,6 +4,7 @@ import { W, H, SX, SY } from './video.js';
 import { C } from '../data/palette.js';
 import { MAP_W, MAP_H } from './dungeon.js';
 import { Scene } from './scene.js';
+import { OldScene, BRICK_STATES } from './scene4.js';
 
 export const DIRS = { N: 0, S: 1, W: 2, E: 3 };
 const DX = [0, 0, -1, 1], DY = [-1, 1, 0, 0];
@@ -31,6 +32,29 @@ export class Renderer {
     this.v = video;
     this.a = assets; // { pics: WORLD.PIC run tables, door, wall: WALL.PIC run tables }
     this.scene = new Scene(video, { pics: assets.pics, door: assets.door, wall: assets.wall });
+    // The 1992 version's look, when its P1 picture file is available.
+    // style 0 = textured; 1.. = the old renderer's B-key states.
+    this.old = assets.old ? new OldScene(video, { ladderUp: assets.old.bySlot[0], ladderDown: assets.old.bySlot[1] }) : null;
+    this.style = 0;
+  }
+
+  /** Number of view styles (textured plus the old renderer's states). */
+  get styles() { return this.old ? 1 + BRICK_STATES.length : 1; }
+  get oldStyle() { return !!this.old && this.style > 0; }
+
+  oldContext(g, dir) {
+    const ctx = this.sceneContext(g, dir), oldArt = this.a.old, b = g.bestiary;
+    ctx.wild = g.wild;
+    ctx.monsterAt = (x, y) => {
+      const m = g.monsterAt(x, y);
+      if (!m || !b) return null;
+      const t = b.types[m.type], slot = t.picSlot + 2;
+      // The old picture if P1 has one, else the later version's.
+      let img = oldArt.bySlot[slot];
+      if (!img) { const pic = b.picIndex(m.type); if (pic < 0) return null; img = this.a.pics[pic]; }
+      return { img, color: t.color };
+    };
+    return ctx;
   }
 
   // World access for the scene, in the shape WORLD's view code expects.
@@ -48,7 +72,10 @@ export class Renderer {
     };
   }
 
-  viewport(g, dir) { return this.scene.draw(this.sceneContext(g, dir), designRect(g.viewMode, dir)); }
+  viewport(g, dir) {
+    if (this.oldStyle) { this.old.state = this.style - 1; return this.old.draw(this.oldContext(g, dir), designRect(g.viewMode, dir)); }
+    return this.scene.draw(this.sceneContext(g, dir), designRect(g.viewMode, dir));
+  }
 
   views(g) {
     for (const dir of [0, 2, 1, 3]) this.viewport(g, dir);
@@ -68,7 +95,7 @@ export class Renderer {
     if (rect.full) {
       o = { x: 0, y: 0 };
       this.clipTop = 0;
-      bar(0, 0, W - 1, H - 1, C.MAP_BG);
+      bar(0, 0, W - 1, H - 1, this.oldStyle ? 0 : C.MAP_BG);
     } else {
       // The window only scrolls when the player comes within a cell of its edge.
       o = g.mapOrigin;
@@ -76,7 +103,7 @@ export class Renderer {
       if (!o || o.floor !== g.floor || col < 1 || col > cols - 2 || row < 1 || row > rows - 2)
         o = g.mapOrigin = { x: g.x - (cols >> 1), y: g.y - (rows >> 1), floor: g.floor };
       this.clipTop = y0 + 1;
-      bar(0, y0 + 1, Math.trunc(0x119 * 1023 / 1600), y0 + c * rows + 2, C.MAP_BG);
+      bar(0, y0 + 1, Math.trunc(0x119 * 1023 / 1600), y0 + c * rows + 2, this.oldStyle ? 0 : C.MAP_BG);
     }
     const dun = g.dungeon, f = g.floor;
     for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {

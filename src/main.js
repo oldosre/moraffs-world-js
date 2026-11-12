@@ -1,6 +1,7 @@
 // Browser bootstrap: load the player's original files, then run the screens.
 import { ExeImage, readWeapons, readArmor, readRaces, readMonsters, readPicSlotFlags, readTownLists, readSpellNames, readStatsText, readHints, readHelp } from './data/exe.js';
-import { splitPicFile, picRuns, decodePic } from './data/pic.js';
+import { splitPicFile, picRuns, picRunsOld, decodePic, P1_SLOTS } from './data/pic.js';
+import { OLD_FIXED } from './engine/scene4.js';
 import { Font } from './data/font.js';
 import { buildPalette, cyclePalette, CYCLE_HZ, C } from './data/palette.js';
 import { parseRoll } from './data/roll.js';
@@ -26,7 +27,7 @@ import { drawRelief, wildPalette, markerAt } from './engine/wildrender.js';
 
 const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC', 'WALL.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
-const OPTIONAL = ['24.HLP'];   // the wilderness help page
+const OPTIONAL = ['24.HLP', 'P1'];   // the wilderness help page; the 1992 version's pictures
 
 async function fetchFiles() {
   const out = {};
@@ -57,7 +58,20 @@ export function loadAssets(f) {
     hints: readHints(f['H.BIN']),
     worldmap: f['WORLDMAP.BIN'],
     wildHelp: readHelp(f['24.HLP']),
+    ...oldAssets(f['P1']),
   };
+}
+
+// P1 from the 1992 Beginner's Version: the older pictures, for the older
+// view style, and the Pixie, whose picture the later WORLD.PIC left out.
+const PIXIE_SLOT = 13;
+function oldAssets(p1) {
+  if (!p1) return {};
+  const recs = splitPicFile(p1);
+  if (recs.length !== P1_SLOTS.length) return {};
+  const bySlot = [];
+  P1_SLOTS.forEach((slot, i) => { bySlot[slot] = picRunsOld(recs[i]); });
+  return { old: { bySlot, pixie: picRuns(recs[P1_SLOTS.indexOf(PIXIE_SLOT)]) } };
 }
 
 // Legend rows: [green text, yellow hotkeys], 19 columns, second column at 9.
@@ -79,7 +93,15 @@ export async function boot(canvas, status, filesOverride) {
   const rng = new Rng();
   const video = new Video();
   video.font = A.font;
-  const renderer = new Renderer(video, { pics: A.pics, door: A.walls[0], wall: A.walls[1] });
+  if (A.old) { A.pics.push(A.old.pixie); A.bestiary.addArt(PIXIE_SLOT, A.pics.length - 1); }
+  const renderer = new Renderer(video, { pics: A.pics, door: A.walls[0], wall: A.walls[1], old: A.old });
+  try { renderer.style = Math.min(Number(localStorage.getItem('mw.viewStyle')) || 0, renderer.styles - 1); } catch { /* private mode */ }
+  // The old style also had the old colours 0..15.
+  const floorPalette = (f) => {
+    const p = buildPalette(f);
+    if (renderer.oldStyle) OLD_FIXED.forEach((c, i) => c.forEach((v, k) => { p[i * 3 + k] = ((v << 2) | (v >> 4)) & 255; }));
+    return p;
+  };
   const ctx2d = canvas.getContext('2d');
   const img = ctx2d.createImageData(W, H);
   status.textContent = '';
@@ -98,7 +120,7 @@ export async function boot(canvas, status, filesOverride) {
     catch (err) { game.say('SAVE FAILED:', String(err.message ?? err).toUpperCase().slice(0, 40)); return false; }
   }
   const vanilla = { RECORD_SIZE, toSave: (buf) => vanillaToSave(buf, A.tables.races), fromSave: (s) => saveToVanilla(s, loadedWeight(upgradeCharacter(structuredClone(s.player)), A.tables)) };
-  const mw = (window.mw = { A, rng, store, vanilla, get game() { return game; }, get wild() { return wild; }, get screen() { return screen; }, cr: () => cr,
+  const mw = (window.mw = { A, rng, store, vanilla, renderer, get game() { return game; }, get wild() { return wild; }, get screen() { return screen; }, cr: () => cr,
     get slot() { return slot; }, saveNow, refresh: () => draw(),
     uiState: () => (ui ? { kind: ui.kind, first: ui.head?.[0]?.[0] ?? '' } : null) });
 
@@ -133,7 +155,7 @@ export async function boot(canvas, status, filesOverride) {
   }
 
   function drawExplore() {
-    video.palette = buildPalette(game.floor);
+    video.palette = floorPalette(game.floor);
     video.clear(0);
     renderer.views(game);
     renderer.minimap(game);
@@ -821,6 +843,16 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === 'W' || k === 'A') equipMenu(k);
         else if (k === 'D') game.down();
         else if (k === 'Z') game.viewMode = (game.viewMode + 1) % 3;
+        else if (k === 'B') {
+          // B for bricks: textured walls, then the 1992 version's styles (needs its P1).
+          if (renderer.styles === 1) game.say('THE OLDER VIEW STYLES NEED P1 FROM', "THE 1992 BEGINNER'S VERSION.");
+          else {
+            renderer.style = (renderer.style + 1) % renderer.styles;
+            try { localStorage.setItem('mw.viewStyle', String(renderer.style)); } catch { /* ignore */ }
+            const names = ['TEXTURED WALLS', 'BRICK WALLS', 'OUTLINED WALLS', 'OUTLINES, SHORT SIGHT', 'WALLS WITH ROWS', 'BRICK LINES ONLY'];
+            game.say(`VIEW STYLE: ${names[renderer.style]}.`);
+          }
+        }
         else if (k === 'X') screen = 'map';
         else if (k === 'V') screen = 'stats';
         else if (k === 'L') dropMenu();

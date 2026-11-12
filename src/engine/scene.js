@@ -168,7 +168,7 @@ export class Scene {
   // ---- left-hand tracer (14A8:12CA) --------------------------------------
   lside(x1, z1, x2, z2) {
     const s = this.s;
-    if (s.cd60 > DEPTH_LIMIT) return;
+    if (s.cd60 > (s.depth ?? DEPTH_LIMIT)) return;
     s.cd60++;
     const cx = this.centre(), yc1 = this.yc(z1), yc2 = this.yc(z2);
     const si = i16(cx + trunc(x1 * s.W / (z1 * 2))), di = i16(cx + trunc(x2 * s.W / (z2 * 2)));
@@ -213,7 +213,7 @@ export class Scene {
   // ---- right-hand tracer (14A8:0B3B) -------------------------------------
   rside(x1, z1, x2, z2) {
     const s = this.s;
-    if (s.cd60 > DEPTH_LIMIT) return;
+    if (s.cd60 > (s.depth ?? DEPTH_LIMIT)) return;
     s.cd60++;
     const cx = this.centre(), yc1 = this.yc(z1), yc2 = this.yc(z2);
     const di = i16(cx + trunc(x1 * s.W / (z1 * 2))), si = i16(cx + trunc(x2 * s.W / (z2 * 2)));
@@ -354,11 +354,15 @@ export class Scene {
     return [s.px + x, s.py + z];
   }
 
-  objects(x1, z1, x2, z2, si, di) {
-    const s = this.s, ctx = s.ctx;
+  /**
+   * Which horizontal part of the cell (x1,z1)-(x2,z2) shows between screen
+   * columns si..di (the first half of 14A8:2796, shared by both renderers).
+   * Returns null when nothing of it is visible.
+   */
+  slice(x1, z1, x2, z2, si, di) {
     x1 = f32(x1); z1 = f32(z1); x2 = f32(x2); z2 = f32(z2);
     const [X, Y] = this.cellAt(f32((x1 + x2) / 2), f32((z1 + z2) / 2));
-    if ((x2 === 0.5 && x1 === 0.5) || (x2 === -0.5 && x1 === -0.5)) return;
+    if ((x2 === 0.5 && x1 === 0.5) || (x2 === -0.5 && x1 === -0.5)) return null;
     let fl, fr;
     if (x1 < 0 && x2 > 0) { fl = 0; fr = 1; }
     else {
@@ -384,15 +388,23 @@ export class Scene {
       R = f32(R - (R - L) * f32(0.15));
       if (x1 > 0) R = f32(R - (R - L) * 0.4);
       if (x2 < 0) L = f32(L + (R - L) * 0.4);
-      if (R === L) return;
+      if (R === L) return null;
       fl = f32((sl - L) / (R - L)); fr = f32((sr - L) / (R - L));
     }
     let f1, f2;
     if (fl >= 0 && fr <= 1) { f1 = fl; f2 = fr; }
-    else if (fl > 1 || fr < 0) return;
+    else if (fl > 1 || fr < 0) return null;
     else if (fl < 0) { f1 = 0; f2 = fr; si = trunc((di - si) * (-fl / (fr - fl)) + si); }
     else { f1 = fl; f2 = 1; di = trunc(di - (di - si) * ((fr - 1) / (fr - fl))); }
+    return { f1, f2, si, di, X, Y, x1, z1, x2, z2 };
+  }
 
+  objects(x1, z1, x2, z2, si, di) {
+    const s = this.s, ctx = s.ctx;
+    const sl = this.slice(x1, z1, x2, z2, si, di);
+    if (!sl) return;
+    let f1, f2, X, Y;
+    ({ f1, f2, si, di, X, Y, x1, z1, z2 } = sl);
     const k = s.k, A = this.horizonDesign(), zz = (ceilHalf(z2) - 0.7) * 64;
     const top = trunc(A - (32 - k) * s.H / zz), bot = trunc(A + k * s.H / zz);
     const cx = trunc(X), cy = trunc(Y);

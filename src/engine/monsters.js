@@ -15,11 +15,14 @@ export class Bestiary {
   /** Compact WORLD.PIC index for a type, or -1 if its art is not loaded. */
   picIndex(t) {
     const slot = this.types[t].picSlot + 2;
+    if (this.extra?.[slot] !== undefined) return this.extra[slot];
     if (slot >= this.flags.length || !this.flags[slot]) return -1;
     let idx = 1;
     for (let s = 2; s <= slot; s++) if (this.flags[s]) idx++;
     return idx;
   }
+  /** Art for a slot this WORLD.EXE does not load (the Pixie from the 1992 P1), at pics[index]. */
+  addArt(slot, index) { (this.extra ??= {})[slot] = index; }
   isQuest(t) { return t >= ORDINARY_TYPES; }
   maxFloor(t) { const m = this.types[t].maxL; return m > 120 ? 250 : m; }
   valid(t, floor) {

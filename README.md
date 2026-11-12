@@ -36,7 +36,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.16 — wilderness, dungeon numbers, vanilla saves)
+## Status (v0.17 — the 1992 view style and the Pixie)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -232,6 +232,20 @@ memory and monsters are not part of those files, so they start fresh.
 Fields this engine does not use are carried through unchanged when a file
 was imported. JSON export and import work as before.
 
+v0.17 adds the look of the 1992 Beginner's Version (4.0) as an
+alternative. Copy that version's picture file `P1` into your game folder;
+then `B` (for bricks, as in that version) steps through the view styles:
+the usual textured walls, then the old renderer's filled bricks, outlines,
+outlines with short sight, rows and brick lines. The old renderer is
+transcribed from that version's WORLD.EXE (segment 1738): flat-coloured
+floors and ceilings, shaded wall polygons with brick lines, drawn doors,
+wall colours that depend on the continent the dungeon is on, and the old
+pictures from P1 (monsters without an old picture use the later one). The
+side and back views match DOSBox captures of 4.0 pixel for pixel. P1 also
+holds the Pixie, a floor 1-28 monster that the later WORLD.PIC left out;
+with P1 present it appears again in either style. The choice of style is
+kept in the browser, not in the save.
+
 Not yet: spell help pages; fast move and invisibility are recorded but have
 no effect yet.
 
@@ -265,6 +279,7 @@ src/engine/vanilla.js    DOS character files
 src/engine/wilderness.js landscape, entrances, boats, dungeon numbers
 src/engine/wildrender.js wilderness relief and palette
 src/engine/scene.js  one view: walls, floor/ceiling, sprites (WORLD's renderer)
+src/engine/scene4.js the 1992 version's view (vector walls, P1 pictures)
 src/engine/strokefont.js  WORLD's vector text
 src/engine/render.js four-way layout and map window
 src/engine/video.js  1024x768 indexed framebuffer, text
