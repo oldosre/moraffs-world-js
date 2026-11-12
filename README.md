@@ -36,7 +36,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.17 — the 1992 view style and the Pixie)
+## Status (v0.18 — detailed pockets, bitmap font)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -246,6 +246,16 @@ holds the Pixie, a floor 1-28 monster that the later WORLD.PIC left out;
 with P1 present it appears again in either style. The choice of style is
 kept in the browser, not in the save.
 
+v0.18: `P` now asks which part of your pockets to show, as WORLD does
+(14A8:A047): the summary page from earlier builds, then spellbooks,
+scrolls, wands and papers as full spell lists by kind (what you hold is
+bright, with how many scrolls or papers and how many charges each wand
+has, which WORLD never told you), magic items and pills, and rings, body
+armor, gauntlet and trap door keys. The **Font** button under the screen
+switches all lettering to the bitmap font of the 1992 Beginner's Version;
+copy that version's `800X600.FNT` into your game folder for it. The glyphs
+match DOSBox captures of 4.0.
+
 Not yet: spell help pages; fast move and invisibility are recorded but have
 no effect yet.
 
@@ -280,6 +290,7 @@ src/engine/wilderness.js landscape, entrances, boats, dungeon numbers
 src/engine/wildrender.js wilderness relief and palette
 src/engine/scene.js  one view: walls, floor/ceiling, sprites (WORLD's renderer)
 src/engine/scene4.js the 1992 version's view (vector walls, P1 pictures)
+src/engine/bitfont.js the 1992 version's bitmap lettering (800X600.FNT)
 src/engine/strokefont.js  WORLD's vector text
 src/engine/render.js four-way layout and map window
 src/engine/video.js  1024x768 indexed framebuffer, text

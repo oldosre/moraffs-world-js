@@ -757,3 +757,21 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     console.log('ok - 1992 view style matches the Beginner\'s Version; the Pixie comes back with P1');
   } else console.log('skip - 1992 view style (no P1 in MW_DIR)');
 }
+
+{
+  // The 1992 bitmap lettering (800X600.FNT), checked against a DOSBox capture of 4.0's status lines.
+  const fp = path.join(dir, '800X600.FNT');
+  if (fs.existsSync(fp)) {
+    const { BitmapFont, fontBytes } = await import('../src/engine/bitfont.js');
+    const { Video } = await import('../src/engine/video.js');
+    const buf = new Uint8Array(fs.readFileSync(fp));
+    assert.equal(buf.length, fontBytes());
+    const f = new BitmapFont(buf), v = new Video(); v.clear(0);
+    f.text(v, 0, 1050, 0, 'L', 6);
+    const rows = [];
+    for (let y = 671; y < 688; y++) { let r = ''; for (let x = 0; x < 10; x++) r += v.px[y * 1024 + x] ? '#' : '.'; rows.push(r); }
+    assert.equal(rows[0], '.####.....'); assert.equal(rows[16], '.#########');
+    assert.equal(f.width('AB', 0), Math.trunc(2 * 15 * 1600 / 1023));
+    console.log('ok - 1992 bitmap font');
+  } else console.log('skip - 1992 bitmap font (no 800X600.FNT in MW_DIR)');
+}

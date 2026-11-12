@@ -8,6 +8,7 @@ import { parseRoll } from './data/roll.js';
 import { Video, W, H, SX, SY } from './engine/video.js';
 import { Renderer, designRect } from './engine/render.js';
 import { StrokeFont } from './engine/strokefont.js';
+import { BitmapFont } from './engine/bitfont.js';
 import { Game } from './engine/game.js';
 import { Rng } from './engine/rng.js';
 import { Bestiary } from './engine/monsters.js';
@@ -27,7 +28,7 @@ import { drawRelief, wildPalette, markerAt } from './engine/wildrender.js';
 
 const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC', 'WALL.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
-const OPTIONAL = ['24.HLP', 'P1'];   // the wilderness help page; the 1992 version's pictures
+const OPTIONAL = ['24.HLP', 'P1', '800X600.FNT'];   // wilderness help; the 1992 version's pictures and lettering
 
 async function fetchFiles() {
   const out = {};
@@ -59,6 +60,7 @@ export function loadAssets(f) {
     worldmap: f['WORLDMAP.BIN'],
     wildHelp: readHelp(f['24.HLP']),
     ...oldAssets(f['P1']),
+    fnt800: f['800X600.FNT'],
   };
 }
 
@@ -107,8 +109,15 @@ export async function boot(canvas, status, filesOverride) {
   status.textContent = '';
 
   // All text uses WORLD's vector font, positioned in 1600x1200 design units.
-  const sf = new StrokeFont(A.exe);
-  const D = (x, y, s, c, size = 0, xmax = 1599) => sf.textIn(video, x, y, size, s, c, xmax);
+  // Or, by choice, the 1992 version's bitmap lettering (800X600.FNT).
+  const stroke = new StrokeFont(A.exe);
+  let bitmap = null;
+  try { if (A.fnt800) bitmap = new BitmapFont(A.fnt800); } catch { /* not that file */ }
+  let useBitmap = false;
+  try { useBitmap = !!bitmap && localStorage.getItem('mw.font') === 'bitmap'; } catch { /* private mode */ }
+  const font = () => (useBitmap ? bitmap : stroke);
+  const sf = { fit: (...a) => font().fit(...a) };
+  const D = (x, y, s, c, size = 0, xmax = 1599) => font().textIn(video, x, y, size, s, c, xmax);
   const toDX = (x) => Math.round(x * 1600 / 1023), toDY = (y) => Math.round(y * 1200 / 767);
   const L = A.roll.lines;
   let screen = 'slots', game = null, cr = null, slot = -1, erasing = false, notice = '';
@@ -120,7 +129,9 @@ export async function boot(canvas, status, filesOverride) {
     catch (err) { game.say('SAVE FAILED:', String(err.message ?? err).toUpperCase().slice(0, 40)); return false; }
   }
   const vanilla = { RECORD_SIZE, toSave: (buf) => vanillaToSave(buf, A.tables.races), fromSave: (s) => saveToVanilla(s, loadedWeight(upgradeCharacter(structuredClone(s.player)), A.tables)) };
-  const mw = (window.mw = { A, rng, store, vanilla, renderer, get game() { return game; }, get wild() { return wild; }, get screen() { return screen; }, cr: () => cr,
+  const mw = (window.mw = { A, rng, store, vanilla, renderer, get game() { return game; },
+    hasBitmapFont: !!bitmap, get bitmapFont() { return useBitmap; },
+    set bitmapFont(v) { useBitmap = !!v && !!bitmap; try { localStorage.setItem('mw.font', useBitmap ? 'bitmap' : 'lines'); } catch { /* ignore */ } draw(); }, get wild() { return wild; }, get screen() { return screen; }, cr: () => cr,
     get slot() { return slot; }, saveNow, refresh: () => draw(),
     uiState: () => (ui ? { kind: ui.kind, first: ui.head?.[0]?.[0] ?? '' } : null) });
 
@@ -340,7 +351,7 @@ export async function boot(canvas, status, filesOverride) {
       const colW = Math.trunc(W / 3);
       ui.entries.forEach((en, i) => {
         const col = Math.trunc(i / 10), row = i % 10;
-        P(4 + col * colW, 26 + row * 23, `${HOTKEYS[i]}) ${en.text}`, en.ok ? (en.color ?? 8) : 13, (col + 1) * colW - 8);
+        P(4 + col * colW, 26 + row * 23, ui.view ? `${Math.trunc(i / 3) + 1} ${en.text}` : `${HOTKEYS[i]}) ${en.text}`, en.ok ? (en.color ?? 8) : 13, (col + 1) * colW - 8);
       });
       P(4, PANE_H - 22, ui.foot ?? 'PICK A LETTER, ESC CANCELS', 15, W - 4);
       return;
@@ -369,6 +380,7 @@ export async function boot(canvas, status, filesOverride) {
       return;
     }
     if (k === 'Escape') { ui = null; cur.onLeave?.(); return; }
+    if (cur.kind === 'grid' && cur.view) { cur.onNext(); return; }
     if (cur.kind === 'grid') {
       const i = HOTKEYS.indexOf(k);
       if (i >= 0 && i < cur.entries.length) cur.onPick(i);
@@ -640,7 +652,9 @@ export async function boot(canvas, status, filesOverride) {
     ui.head[0][1] = 4;
   }
 
-  function pockets() {
+  // P (14A8:A047): WORLD asks which part of your pockets to show and then
+  // lists it in full; the summary page is this build's own.
+  function pocketsSummary() {
     const p = game.player, lines = ['YOUR POCKETS:'];
     for (const [k, name] of Object.entries(ITEM_NAMES)) if (p.items[k]) lines.push(`${name}${p.items[k] > 1 ? ' X' + p.items[k] : ''}`);
     p.pills.forEach((n, i) => { if (n) lines.push(`${PILLS[i]} PILL${n > 1 ? 'S X' + n : ''}`); });
@@ -650,7 +664,75 @@ export async function boot(canvas, status, filesOverride) {
     const keys = p.keys.map((v, i) => (v ? i * 10 : 0)).filter(Boolean);
     if (keys.length) lines.push(`KEYS: ${keys.join(' ')}`);
     if (lines.length === 1) lines.push('NOTHING YET.');
-    message(lines.slice(0, 10));
+    message(lines.slice(0, 10), pockets);
+  }
+  // Every spell of one kind of item, category by category; owned ones bright.
+  function pocketSpells(kind, rows, fmt) {
+    const cats = [0, 1, 2, 3].filter((c) => rows[c].slice(0, 30).some(Boolean));
+    if (!cats.length) return message([`YOU HAVE NO ${kind}.`], pockets);
+    const page = (k) => {
+      const c = cats[k];
+      ui = {
+        kind: 'grid', view: true,
+        title: `${kind}: ${CAT_NAMES[c]} SPELLS`,
+        entries: Array.from({ length: 30 }, (_, i) => ({
+          text: `${SN()[c][i]}${rows[c][i] ? fmt(rows[c][i]) : ''}`, ok: !!rows[c][i], color: LEVEL_COLORS[Math.trunc(i / 3)] })),
+        foot: k + 1 < cats.length ? 'ANY KEY FOR THE NEXT KIND, ESC RETURNS' : 'ANY KEY RETURNS',
+        onNext: () => (k + 1 < cats.length ? page(k + 1) : pockets()), onLeave: pockets,
+      };
+    };
+    page(0);
+  }
+  function pocketMagic() {
+    const p = game.player, it = p.items, lines = ['MAGIC ITEMS:'];
+    const add = (n, text) => { if (n) lines.push(text); };
+    add(it.grenade, `HOLY HAND GRENADES: ${it.grenade}`);
+    add(it.teleportStone, `STONES OF TELEPORTATION: ${it.teleportStone}`);
+    add(it.seeingStone, `STONES OF SEEING: ${it.seeingStone}`);
+    add(it.slosher, `FLOOR SLOSHERS: ${it.slosher}`);
+    add(it.healPotion, `HEALING POTIONS: ${it.healPotion}`);
+    const pills = p.pills.map((n, i) => (n ? `${PILLS[i]} ${n}` : '')).filter(Boolean);
+    if (pills.length) { lines.push('PILLS:'); for (let i = 0; i < pills.length; i += 3) lines.push('  ' + pills.slice(i, i + 3).join('  ')); }
+    if (lines.length === 1) lines.push('NONE.');
+    lines.push("USE THEM WITH 'I'.");
+    message(lines.slice(0, 11), pockets);
+  }
+  function pocketWorn() {
+    const p = game.player, lines = ['ALWAYS IN USE:'];
+    const add = (n, text) => { if (n) lines.push(text); };
+    add(p.items.regenRing, `RINGS OF REGENERATION: ${p.items.regenRing}`);
+    add(p.ringProt, `RING OF PROTECTION, PLUS ${p.ringProt}`);
+    add(p.antimagic, `ANTI-MAGIC RING, PLUS ${p.antimagic}`);
+    add(p.bodyArmor, `BODY ARMOR, LEVEL ${p.bodyArmor}`);
+    add(p.gauntlet, `GAUNTLET, PLUS ${p.gauntlet}`);
+    if (lines.length === 1) lines.push('NOTHING.');
+    const keys = p.keys.map((v, i) => (v ? i * 10 : 0)).filter(Boolean);
+    lines.push(keys.length ? 'TRAP DOOR KEYS FOR FLOORS:' : 'NO TRAP DOOR KEYS.');
+    for (let i = 0; i < keys.length; i += 8) lines.push('  ' + keys.slice(i, i + 8).join(' '));
+    message(lines.slice(0, 11), pockets);
+  }
+  function pockets() {
+    const p = game.player;
+    const known = (g) => g.reduce((a, r) => a + r.slice(0, 30).filter(Boolean).length, 0);
+    const worn = [p.items.regenRing, p.ringProt, p.antimagic, p.bodyArmor, p.gauntlet].filter(Boolean).length;
+    const magic = Object.values(p.items).reduce((a, n) => a + n, 0) - p.items.regenRing + p.pills.reduce((a, n) => a + n, 0);
+    const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    menu([['YOUR POCKETS: WHICH DO YOU WANT TO SEE?', 4]], [
+      { text: 'SUMMARY' },
+      { text: `SPELLBOOKS (${n(known(p.spells), 'SPELL', 'SPELLS')})`, dim: !known(p.spells) },
+      { text: `SCROLLS (${n(known(p.scrolls), 'KIND', 'KINDS')})`, dim: !known(p.scrolls) },
+      { text: `WANDS (${n(known(p.wands), 'KIND', 'KINDS')})`, dim: !known(p.wands) },
+      { text: `PAPERS (${n(known(p.papers), 'KIND', 'KINDS')})`, dim: !known(p.papers) },
+      { text: `MAGIC ITEMS AND PILLS (${magic})`, dim: !magic },
+      { text: `RINGS, ARMOR AND KEYS (${worn + p.keys.filter(Boolean).length})` },
+    ], (k) => [
+      pocketsSummary,
+      () => pocketSpells('SPELLBOOKS', p.spells, () => ''),
+      () => pocketSpells('SCROLLS', p.scrolls, (v) => (v > 1 ? ` X${v}` : '')),
+      () => pocketSpells('WANDS', p.wands, (v) => ` (${v})`),
+      () => pocketSpells('PAPERS', p.papers, (v) => (v > 1 ? ` X${v}` : '')),
+      pocketMagic, pocketWorn,
+    ][k]());
   }
 
   // ---- magic ----
