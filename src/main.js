@@ -726,19 +726,21 @@ export async function boot(canvas, status, filesOverride) {
   let overlay = null;   // drawn over the explore screen while a flow waits
   async function castFlow(src) {
     const p = game.player, own = [p.spells, p.scrolls, p.wands, p.papers][src - 1];
-    if (src <= 3 && p.cls === CLASS.FIGHTER) { await paneNotice(NOTICE(0x4064, 0x407b, 0x4093)); return; }
+    // Cheats: free spells lift the book's limits (class, spells known, points); free items those of scrolls, wands and papers.
+    const free = src === 1 ? game.cheats.freeSpells : game.cheats.freeItems;
+    if (src <= 3 && p.cls === CLASS.FIGHTER && !free) { await paneNotice(NOTICE(0x4064, 0x407b, 0x4093)); return; }
     paneShow([]); paneText(0, 0, cs([0x40aa, 0x40c4, 0x40df, 0x40f8][src - 1]), 8);
     const k = await pickLine(Array.from({ length: 8 }, (_, i) => cs(A.exe.u16(0x4583 + 2 * i))), 1, 8);
     if (k < 0) return;
     const di = k - 1, cat = di % 4;
     if (di === 0 && game.floor !== 0) { await paneNotice(NOTICE(0x4112, 0x412e, 0x4148)); return; }
     if (di === 1 && game.adjacent()) { await paneNotice(NOTICE(0x4160, 0x417c, 0x4195)); return; }
-    if (src < 2 && ((cat === 2 && ![2, 3, 5, 6].includes(p.cls)) || (cat === 3 && ![1, 2, 4, 5].includes(p.cls)))) {
+    if (src < 2 && !free && ((cat === 2 && ![2, 3, 5, 6].includes(p.cls)) || (cat === 3 && ![1, 2, 4, 5].includes(p.cls)))) {
       await paneNotice([0x41af, 0x41cb, 0x1476, 0x20bd, 0x1476, 0x1476, 0x1476, 0x1476].map(cs)); return;
     }
     // EC9B: the top of the screen cleared; a heading, ESCAPE, and ten rows of three.
     const head = src !== 1 ? 0x41de : di < 4 ? 0x4201 : 0x4236;
-    const name = (i) => (own[cat]?.[i] ? SN()[cat][i] : cs(0x4056));
+    const name = (i) => (own[cat]?.[i] || free ? SN()[cat][i] : cs(0x4056));
     // E94E: "1- A)" and the rest, each name padded to columns 0x1B, 0x35 and 0x4F.
     const pad = (str, n) => (str.length < n ? str.padEnd(n) : str.slice(0, n));
     const rows = Array.from({ length: 10 }, (_, r) => {
@@ -759,7 +761,7 @@ export async function boot(canvas, status, filesOverride) {
       let n = key.length === 1 ? key.toUpperCase().charCodeAt(0) : -1;
       if (n >= 0x31 && n <= 0x34) n += 0x2a;
       n -= 0x41;
-      if (n >= 0 && n <= 29 && own[cat]?.[n]) { idx = n; break; }
+      if (n >= 0 && n <= 29 && (own[cat]?.[n] || free)) { idx = n; break; }
     }
     overlay = null; paneShow([]);
     if (src === 1 && di < 4 && Math.trunc(idx / 3) + 1 > p.sp && !game.cheats.freeSpells) { await paneNotice(NOTICE(0x42fa, 0x4311, 0x4329)); return; }
@@ -925,42 +927,44 @@ export async function boot(canvas, status, filesOverride) {
   // ---- I, 5: the other magic items (14A8:E221) ----
   async function otherItemsFlow() {
     const p = game.player, it = p.items;
+    // Cheat: free items work without holding one, and use up only what you do hold.
+    const free = game.cheats.freeItems, has = (k) => it[k] > 0 || free, spend = (k) => { if (it[k] > 0 && !free) it[k]--; };
     const page = async (n) => { paneShow(A.hints[n] ?? []); await keyWait(); };
     paneShow(A.hints[0x13] ?? []);
     const k = await digitMenu(1, 6) - 0x30;
     let none = false;
     if (k === 1) {   // a floor slosher, which is not used up
-      if (!it.slosher) none = true;
-      else if (game.floor > 0x4b) await paneNotice([0x71c5, 0x45cd, 0x4a75, 0x45cd, 0x45cd, 0x45cd, 0x45cd, 0x45cd].map(cs));
+      if (!has('slosher')) none = true;
+      else if (game.floor > 0x4b && !game.cheats.travel) await paneNotice([0x71c5, 0x45cd, 0x4a75, 0x45cd, 0x45cd, 0x45cd, 0x45cd, 0x45cd].map(cs));
       else {
         await paneNotice([0x71dd, 0x71fa, 0x45cd, 0x45cd, 0x45cd, 0x45cd, 0x45cd, 0x45cd].map(cs));
         game.changeFloor(game.floor + 1); game.relocate();
       }
     } else if (k === 2) {
-      if (!it.healPotion) none = true;
-      else { paneShow([]); paneText(0, 0, cs(0x7212), A.exe.u16(0x1303)); await keyWait(); paneShow([]); p.hp = p.hpMax; it.healPotion--; }
+      if (!has('healPotion')) none = true;
+      else { paneShow([]); paneText(0, 0, cs(0x7212), A.exe.u16(0x1303)); await keyWait(); paneShow([]); p.hp = p.hpMax; spend('healPotion'); }
     } else if (k === 3) {   // "win game"
       paneShow(A.hints[0x14] ?? []);
       const c = await digitMenu(2, 5);
       if (c > 0x30 && c < 0x35) { await page(0x15); await page(0x16); }
     } else if (k === 4) {
-      if (!it.seeingStone) none = true;
-      else { it.seeingStone--; await page(0x17); game.visited.fill(1); game.pruneRock(game.visited, game.floor); }   // the map is redrawn after the key
+      if (!has('seeingStone')) none = true;
+      else { spend('seeingStone'); await page(0x17); game.visited.fill(1); game.pruneRock(game.visited, game.floor); }   // the map is redrawn after the key
     } else if (k === 5) {   // to town, at the last open square of a scan (E48C)
-      if (!it.teleportStone) none = true;
+      if (!has('teleportStone')) none = true;
       else {
-        it.teleportStone--; game.changeFloor(0);
+        spend('teleportStone'); game.changeFloor(0);
         for (let x = 0x14; x < 79 - 0x14; x++) for (let y = 0x14; y < 110 - 0x14; y++) if (!game.dungeon.rock(x, y, 0)) { game.x = x; game.y = y; }
         game.resetView?.(); game.target = null; await page(0x18);
       }
     } else if (k === 6) {
       const a = game.adjacent();
-      if (it.grenade && !a) await page(0x19);
-      else if (!it.grenade) none = true;
+      if (has('grenade') && !a) await page(0x19);
+      else if (!has('grenade')) none = true;
       else if (game.bestiary.types[a.m.type].imm === 100) {
         await paneNotice([0x722f, 0x724a, 0x45cd, 0x45cd, 0x45cd, 0x621b, 0x45cd, 0x45cd].map(cs)); await page(0x1a);
       } else {
-        it.grenade--;
+        spend('grenade');
         await paneNotice([0x7253, 0x726d, 0x45cd, 0x4a75, 0x45cd, 0x45cd, 0x45cd, 0x45cd].map(cs));
         const lines = []; game.kill(a.m, lines); if (lines.length) game.messages = lines;
       }

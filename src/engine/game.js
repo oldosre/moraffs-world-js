@@ -252,7 +252,7 @@ export class Game {
     const p = this.player;
     if (available(p, cat, idx, source)) return true;
     if (source === SOURCE.BOOK) return this.cheats.freeSpells;   // cheat: every spell, any class
-    return this.cheats.freeItems && source !== SOURCE.BOOK && !(p.cls === CLASS.FIGHTER && source !== SOURCE.PAPER);
+    return !!this.cheats.freeItems;   // cheat: any scroll, wand or paper, any class
   }
   pay(cat, idx, source) {
     const free = source === SOURCE.BOOK ? this.cheats.freeSpells : this.cheats.freeItems;

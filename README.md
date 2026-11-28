@@ -374,6 +374,14 @@ Some results differ from earlier builds because of this, for example the
 priest's protection is level 1, enchanting can lower a weapon's bonus, the
 health spells raise only the maximum, and youth halves your age.
 
+v0.23.1 restores the free-spells and free-items cheats, which the 0.20 to
+0.23 menus had stopped honouring: with free spells on, `C` lists every
+spell of every kind for any class, including fighters, and costs no spell
+points; with free items on, scrolls, wands and papers list every spell for
+any class, and pills and the other magic items (`I`, then `4` or `5`) work
+without holding one, using up only what you do hold. The slosher also obeys
+the travel cheat again.
+
 Still to come from the comparison: the mouse (its hot zones, the cycling
 frame round the zone under the pointer, and clicks).
 
