@@ -36,7 +36,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.24 — the mouse)
+## Status (v1.0 — complete)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -447,3 +447,10 @@ The project is dedicated to the public domain under
 [CC0 1.0](LICENSE); portions translated from the MIT-licensed Native Windows
 Edition keep that licence's notice. See [NOTICE.md](NOTICE.md). Moraff's
 World itself belongs to its rights holder and is not included.
+
+v1.0 is the finished port. A long scripted play-through (random keys and
+clicks across many floors, every town place, the wilderness, deaths, save,
+quit and reload, with and without the cheats) turned up one crash, when a
+menu that lists the experience needed per level was cleared; that is fixed.
+Saves made by earlier versions still load, and JSON export and import are
+unchanged.

@@ -174,7 +174,7 @@ export async function boot(canvas, status, filesOverride) {
   // 04C1:5A42: E, the next seven levels and the experience each needs, in
   // the message area ("%-20.0f" after the level and DS:1BA6).
   /** Lines for the message area as 04C1:22FF puts them there (drawn by 04C1:216B). */
-  const paneLines = (ls) => Object.assign(ls, { pane: true });
+  const paneLines = (ls) => Object.assign(ls, { pane: true, texts: [] });
   function expNeeded() {
     const p = game.player;
     game.messages = paneLines([A.exe.cstr(0x26ad), ...Array.from({ length: 7 }, (_, i) => `${p.level + 1 + i}${A.exe.cstr(0x1ba6)}${Math.round(experienceForLevel(p.level + i))}`)]);
@@ -598,7 +598,7 @@ export async function boot(canvas, status, filesOverride) {
   const DIR_OF_VIEW = [0, 2, 1, 3];   // the views' order (N, W, S, E) as directions
   const ARROW = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   const mouse = { x: -1, y: -1, zone: null, walk: -1, timer: 0 };
-  mw.mouse = mouse; mw.mouseZones = () => mouseZones();
+  mw.mouse = mouse; mw.mouseZones = () => mouseZones(); mw.dbg = () => ({ busy, flow: !!flow, ui: !!ui });
   const DXY = [[0, -1], [0, 1], [-1, 0], [1, 0]];
   /** Open that way, and the monster there if any (04C1:AE64 and its neighbours). */
   const lookWay = (d) => {
@@ -705,7 +705,7 @@ export async function boot(canvas, status, filesOverride) {
   /** Wait for a key; `zones` (mouseTable entries) are what the mouse may click meanwhile (236A:2EF7). */
   const keyWait = (zones = null) => new Promise((r) => { flow = { resolve: r, zones }; draw(); });
   const paneShow = (lines, texts = []) => { game.messages = Object.assign([...lines], { pane: true, texts }); };
-  const paneText = (x, y, str, c) => { if (!game.messages?.pane) paneShow([]); game.messages.texts.push([x, y, str, c]); };
+  const paneText = (x, y, str, c) => { if (!game.messages?.pane) paneShow([]); (game.messages.texts ??= []).push([x, y, str, c]); };
   const cs = (o) => A.exe.cstr(o);
   /** 04C1:22FF: eight lines, a key, then the area cleared. */
   async function paneNotice(lines) { paneShow(lines); await keyWait(); paneShow([]); }
@@ -721,7 +721,7 @@ export async function boot(canvas, status, filesOverride) {
   }
   /** 04C1:1D0B: lines (the heading above them stays), then a digit lo..hi or Escape (-1); the area is cleared after. */
   async function pickLine(lines, lo, hi) {
-    paneShow(lines, game.messages?.pane ? game.messages.texts.filter(([, y]) => y < 0x26) : []);
+    paneShow(lines, game.messages?.pane ? (game.messages.texts ?? []).filter(([, y]) => y < 0x26) : []);
     const zones = LINE_ZONES.map((r, i) => (i >= lo - 1 && i <= hi - 1 ? { r, left: String(i + 1) } : null)).filter(Boolean);
     for (;;) {
       const k = await keyWait(zones);
@@ -756,7 +756,7 @@ export async function boot(canvas, status, filesOverride) {
     if (!game.messages?.pane) { paneShow([]); return; }
     const m = game.messages;
     m.forEach((l, i) => { const y = 0x28 + i * 0x32; if (y >= y1 - 2 && y < y2) m[i] = ''; });
-    m.texts = m.texts.filter(([, y]) => !(y >= y1 - 2 && y < y2));
+    m.texts = (m.texts ?? []).filter(([, y]) => !(y >= y1 - 2 && y < y2));
   }
   const pause = (ms) => new Promise((r) => { draw(); setTimeout(r, ms); });
   async function playOps(ops) {
@@ -803,7 +803,7 @@ export async function boot(canvas, status, filesOverride) {
       const T = A.statsText;
       areaClear(0x26, 0x1ae);
       paneText(0, 0x28, T.fighting, 15); paneText(0, 0x50, T.inView[a.dir] + T.view, 15);
-      game.messages.texts.push([0, 0x78, T.mtype + A.bestiary.types[a.m.type].name, 15, 0x2d0]);
+      (game.messages.texts ??= []).push([0, 0x78, T.mtype + A.bestiary.types[a.m.type].name, 15, 0x2d0]);
     }
   }
   // 04C1:1C86: "1) " .. "8) ", then each slot's name (", PLUS n" when enchanted) or dashes.
