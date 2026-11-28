@@ -26,6 +26,7 @@
   <label title="JSON backups, or a vanilla DOS character file (named 0, 1, 2 ...)">Import saves<input id="importFile" type="file"></label>
   <button id="exportVanillaBtn" type="button" title="One DOS character file per slot, named by slot number">Export vanilla</button>
   <button id="fontBtn" type="button" title="Lettering: WORLD's line font, or the bitmap font of the 1992 version (needs its 800X600.FNT)">Font: lines</button>
+  <button id="viewsBtn" type="button" title="Views: WORLD 6.1's, or the 1992 version's look (needs its P1)">Views: 6.1</button>
   <span id="saveMsg"></span>
   <span id="ver" style="opacity:.5;margin-left:1em"></span>
 </div>
@@ -47,6 +48,14 @@
       canvas.focus();
     };
     showFont();
+    const viewsBtn = document.getElementById('viewsBtn');
+    const showViews = () => { viewsBtn.textContent = mw.oldViews ? 'Views: 1992' : 'Views: 6.1'; };
+    viewsBtn.onclick = () => {
+      if (!mw.hasOldViews) saveMsg.textContent = "Copy P1 from the 1992 Beginner's Version into your game folder for its look.";
+      else { mw.oldViews = !mw.oldViews; showViews(); }
+      canvas.focus();
+    };
+    showViews();
     document.getElementById('exportBtn').onclick = () => {
       if (mw.game && mw.slot >= 0) mw.saveNow();
       const bundle = mw.store.exportAll();

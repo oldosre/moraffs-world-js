@@ -28,7 +28,8 @@ import { drawRelief, wildPalette, markerAt } from './engine/wildrender.js';
 
 const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC', 'WALL.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
-const OPTIONAL = ['24.HLP', 'P1', '800X600.FNT', 'SPELLS.HLP'];   // wilderness help; the 1992 version's pictures and lettering; spell descriptions
+const HELP_FILES = [...Array(18).keys(), ...Array.from({ length: 10 }, (_, i) => 20 + i)].map((n) => `${n}.HLP`);   // the help topics (04C1:8FD8)
+const OPTIONAL = [...new Set(['24.HLP', 'P1', '800X600.FNT', 'SPELLS.HLP', ...HELP_FILES])];   // wilderness help; the 1992 version's pictures and lettering; spell descriptions
 
 async function fetchFiles() {
   const out = {};
@@ -60,6 +61,7 @@ export function loadAssets(f) {
     worldmap: f['WORLDMAP.BIN'],
     wildHelp: readHelp(f['24.HLP']),
     spellsHlp: f['SPELLS.HLP'] ?? null,
+    help: Object.fromEntries(HELP_FILES.map((n) => [parseInt(n, 10), f[n] ? readHelp(f[n]) : null])),
     ...oldAssets(f['P1']),
     fnt800: f['800X600.FNT'],
   };
@@ -93,7 +95,10 @@ export async function boot(canvas, status, filesOverride) {
   video.font = A.font;
   if (A.old) { A.pics.push(A.old.pixie); A.bestiary.addArt(PIXIE_SLOT, A.pics.length - 1); }
   const renderer = new Renderer(video, { pics: A.pics, door: A.walls[0], wall: A.walls[1], old: A.old });
-  try { renderer.style = Math.min(Number(localStorage.getItem('mw.viewStyle')) || 0, renderer.styles - 1); } catch { /* private mode */ }
+  try {
+    renderer.style = Math.min(Number(localStorage.getItem('mw.viewStyle')) || 0, renderer.styles - 1);
+    renderer.scene.bricks = (Number(localStorage.getItem('mw.bricks')) || 0) % 3;
+  } catch { /* private mode */ }
   // The old style also had the old colours 0..15.
   // Colour 0 as ( ) * have raised it (DS:CDD7..CDD9, the DAC's low six bits).
   const bgTint = [0, 0, 0];
@@ -130,6 +135,8 @@ export async function boot(canvas, status, filesOverride) {
   const vanilla = { RECORD_SIZE, toSave: (buf) => vanillaToSave(buf, A.tables.races), fromSave: (s) => saveToVanilla(s, loadedWeight(upgradeCharacter(structuredClone(s.player)), A.tables)) };
   const mw = (window.mw = { A, rng, store, vanilla, renderer, get game() { return game; },
     hasBitmapFont: !!bitmap, get bitmapFont() { return useBitmap; },
+    hasOldViews: renderer.styles > 1, get oldViews() { return renderer.oldStyle; },
+    set oldViews(v) { renderer.style = v && renderer.styles > 1 ? 1 : 0; try { localStorage.setItem('mw.viewStyle', String(renderer.style)); } catch { /* ignore */ } draw(); },
     set bitmapFont(v) { useBitmap = !!v && !!bitmap; try { localStorage.setItem('mw.font', useBitmap ? 'bitmap' : 'lines'); } catch { /* ignore */ } draw(); }, get wild() { return wild; }, get screen() { return screen; }, cr: () => cr,
     get slot() { return slot; }, saveNow, refresh: () => draw(),
     uiState: () => (ui ? { kind: ui.kind, first: ui.head?.[0]?.[0] ?? '' } : null) });
@@ -225,7 +232,8 @@ export async function boot(canvas, status, filesOverride) {
     [[0x49c, 0x41a, 'STR: ', p.str], [0x49c, 0x44c, 'INT: ', p.int], [0x49c, 0x47e, 'WIZ: ', p.wis],
       [0x578, 0x41a, 'CON: ', p.con], [0x578, 0x44c, 'DEX: ', p.agi], [0x578, 0x47e, 'LUCK:', p.luck]]
       .forEach(([x, y, l, v]) => D(x, y, l + v, C.STATUS_CYAN));
-    const pr = game.prompt();
+    // 04C1:A9BD: under the back view, what U, D or K would do here (04C1:AC9C picks it).
+    const pr = A.exe.cstr(game.prompt());
     if (pr) sf.fit(video, 0x2da, 0x48d, 0x47e, 0, pr, C.PROMPT_ORANGE);
     monsterLabel();
     drawUi();
@@ -775,9 +783,179 @@ export async function boot(canvas, status, filesOverride) {
           WHITE: [0x5425, 0x52d8, 0x543d, 0x5458, 0x45cd, 0x4a75, 0x45cd, 0x45cd] }[colour];
         await paneNotice(said.map(cs));
       } else if (k === 5) {
-        busy = false; otherItems();   // still this engine's own menu
+        await otherItemsFlow();
       }
     });
+  }
+  // ---- F1 / H: the help menu (04C1:919A) ----
+  // 8F95 clears the screen from x 0x2CE; 236A:3563 lists the commands; a
+  // letter or digit shows its topic file (04C1:8FD8), a page a key.
+  const HELP_MENU = [0x81e8, 0x820c, 0x822f, 0x823e, 0x8260, 0x8283, 0x82a0, 0x82c2, 0x82df, 0x82ea, 0x82fd, 0x8317, 0x8330, 0x834c,
+    0x8366, 0x8387, 0x8397, 0x83b2, 0x83d0, 0x83e4, 0x83fb, 0x8413, 0x842a, 0x8441, 0x845e, 0x847d, 0x8490, 0x84b1, 0x84bf, 0x84d5];
+  const HELP_TOPIC = { s: 0, q: 1, f: 2, w: 3, a: 4, m: 5, i: 6, v: 7, l: 8, d: 9, u: 10, b: 11, e: 12, c: 13, p: 14, z: 15, o: 16, x: 17 };
+  const rightCleared = () => video.fill(Math.trunc(0x2ce * (W - 1) / 0x63f), 0, W, H, 0);
+  function helpMenu() {
+    runFlow(async () => {
+      for (;;) {
+        overlay = () => { rightCleared(); HELP_MENU.forEach((o, i) => D(0x2d0, 0x28 * i, cs(o), i === 0 ? 4 : i === 1 ? 5 : 8)); };
+        // 04C1:92B7: any key that names no topic leaves the help.
+        const k = await keyWait(), c = k.length === 1 ? k.toLowerCase() : '';
+        const n = c in HELP_TOPIC ? HELP_TOPIC[c] : c >= '0' && c <= '9' && c ? 20 + Number(c) : -1;
+        if (n < 0) { overlay = null; return; }
+        const pages = A.help[n];
+        if (!pages) {
+          overlay = null; paneShow([]); paneText(0, 0, cs(0x2be9), A.exe.u16(0x1303)); await keyWait(); paneShow([]);   // HELP FILE NOT FOUND
+          continue;
+        }
+        for (const pg of pages) {
+          overlay = () => { rightCleared(); for (const { row, text, color } of pg) D(0x2d0, row * 0x28, text, color); };
+          await keyWait();
+        }
+      }
+    });
+  }
+  // ---- Z (04C1:9968): how to zoom; an arrow zooms that view, Z changes the view size ----
+  function zoomMenu() {
+    runFlow(async () => {
+      overlay = () => {
+        rightCleared();
+        [[0x2dda, 5], [0x2def, 0x5f], [0x2e01, 0xb9], [0x2e14, 0x13b], [0x2e26, 0x195], [0x2e39, 0x1ef], [0x2e49, 0x249]].forEach(([o, y]) => D(0x2d5, y, cs(o), 7, 1));
+        [[0x2e5d, 0x2bc, 2], [0x2e69, 0x320, 2], [0x2e75, 0x384, 2], [0x2e81, 0x41a, 1]].forEach(([o, y, z]) => sf.fit(video, 0x2d5, y, 0x63f, z, cs(o), 7));
+      };
+      const k = await keyWait();
+      overlay = null;
+      const dir = { ArrowUp: 0, ArrowDown: 1, ArrowLeft: 2, ArrowRight: 3 }[k];
+      if (k === 'z' || k === 'Z') { game.viewMode = (game.viewMode + 1) % 3; return; }
+      if (dir === undefined) return;
+      // 04C1:97B8: that view over the whole screen, and the name of a monster in it, until a key.
+      const d = dir;   // World's views are north, south, west and east
+      overlay = () => {
+        video.fill(0, 0, W, H, 0);
+        renderer.zoomView?.(game, dir, [0, 0, 0x63f, 0x4af]);
+        const m = game.monsterAt(game.x + [0, 0, -1, 1][d], game.y + [-1, 1, 0, 0][d]);
+        if (m && game.dungeon.between(game.x, game.y, m.x, m.y, game.floor) === 3) D(0x2da, 0xa, cs(A.exe.u16(0x237 + 0x23 * m.type)), A.exe.u16(0x1303), 1);
+      };
+      await keyWait(); overlay = null;
+    });
+  }
+  // ---- D where there is no ladder down: dig (04C1:A19D) ----
+  function dig() {
+    runFlow(async () => {
+      if (game.floor > 0x78) { await paneNotice([0x2f4d, 0x2f68, 0x2f83, 0x2f9b, 0x2fb3, 0x29a4, 0x1476, 0x20bd].map(cs)); return; }
+      paneShow([0x2fcb, 0x2fe5, 0x2ff5, 0x3010, 0x302b, 0x1476, 0x3041, 0x305c].map(cs));
+      if (await digitMenu(6, 7) !== 0x31) return;
+      for (let i = 0; i < 6; i++) game.turn();   // the monsters come closer (04C1:81CD)
+      if (game.selectTarget()) {
+        paneShow([]); paneText(0, 0, cs(0x3074), 4); await sleep(1000); paneShow([]); return;
+      }
+      const digging = async (ms) => { paneShow([]); draw(); await sleep(300); paneShow([]); paneText(0, 0, cs(0x308c), A.exe.u16(0x1303)); draw(); await sleep(ms); };
+      for (let i = 0; i < 4; i++) await digging(1500);
+      await paneNotice([0x30a2, 0x30b9, 0x30d1, 0x30e9, 0x3104, 0x311e, 0x3137, 0x20bd].map(cs));
+      if (game.floor < 0x10) for (let i = 0; i < 4; i++) await digging(2000);
+      paneShow([]);
+      // A4AF: down (or up past floor 150) to the first floor open under you; after 130 tries, anywhere on the next.
+      let f = game.floor, step = game.floor < 0x96 ? 1 : -1;
+      for (let n = 0; ; n++) {
+        f += step;
+        if (f === 0x7c) step = -1;
+        if (f === 1) step = 1;
+        if (!game.dungeon.rock(game.x, game.y, f)) { game.changeFloor(f); break; }
+        if (n > 0x82) {
+          game.changeFloor(game.floor < 0x96 ? game.floor + 1 : game.floor);
+          for (let x = 0x15; x < 0x3b && !done(); x++) for (let y = 0x15; y < 0x59; y++) if (!game.dungeon.rock(x, y, game.floor)) { game.x = x; game.y = y; break; }
+          break;
+        }
+      }
+      function done() { return !game.dungeon.rock(game.x, game.y, game.floor); }
+      game.resetView?.(); game.reveal();
+    });
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // ---- the walking tips (14A8:9383), after a turn or step ----
+  let firstMove = true, tipNext = 0;
+  const TIPS = [[0x4a84, 0x4aa1, 0x4abe, 0x4adc], [0x4af3, 0x4b0d, 0x4b27], [0x4b44, 0x4b61, 0x4b7e, 0x4b9a], [0x4ba4, 0x4bc1, 0x4bdd, 0x4bfa],
+    [0x4c17, 0x4c32, 0x4c4e, 0x4c6b], [0x4c82, 0x4c9f, 0x4cb8, 0x4cd2], [0x4cea, 0x4d04, 0x4d1f, 0x4d3b], [0x4d45, 0x4d60, 0x4d7d, 0x4d97],
+    [0x4d9e, 0x4db8, 0x4dd4, 0x4df0], [0x4e0b, 0x4e26, 0x4e43, 0x4e5d], [0x4e79, 0x4e92, 0x4ead, 0x4eca], [], [], []];
+  function showTip(lines, colour) {
+    paneShow([]);
+    lines.forEach((o, i) => paneText(0, [0xf0, 0x122, 0x154, 0x186][i], cs(o), colour));
+  }
+  function walkTip() {
+    const p = game.player, R = (n) => game.rng.scaled(n);
+    if (firstMove) { firstMove = false; showTip(TIPS[0], 3); return; }
+    if (R(5)) return;
+    if (p.level < 3 && R(6) === 1) {
+      const n = tipNext++ % 14;
+      if (n === 4 && game.floor !== 0) return;
+      if (n === 7 && p.cls === CLASS.FIGHTER) return;
+      if (TIPS[n].length) showTip(TIPS[n], 3);
+      return;
+    }
+    const w = [
+      () => p.hp < Math.trunc(p.hpMax / 4) && [[0x4ee0, 0x4efb, 0x4f15, 0x4f31], 3],
+      () => game.floor > p.level * 3 + 3 && [[0x4f48, 0x4f65, 0x4f80, 0x4e39], 4],
+      () => p.weight * 2 < loadedWeight(p, A.tables) && [[0x4f9a, 0x4fb4, 0x4fd1, 0x4fee], 5],
+      () => p.xp > experienceForLevel(p.level) && [[0x5009, 0x5021, 0x503c, 0x5059], 6],
+      () => p.sp * 3 < p.spMax && [[0x5074, 0x5091, 0x50ad, 0x50c8], 6],
+      () => p.diseased > 0 && [[0x50dc, 0x50f6, 0x510f, 0x4f40], 8],
+      () => !p.raise && [[0x5127, 0x5142, 0x515c, 0x5179], 3],
+      () => p.poisoned > 0 && [[0x5196, 0x51b2, 0x51cd], 7],
+    ][R(8)]();
+    if (w) showTip(...w);
+  }
+  // 04C1:A791: stepping onto a trap door; eight lines that stay up until the next command.
+  function trapNotice(t) {
+    const L = [cs(0x3142), cs(0x315f) + t + cs(0x1c1f)];
+    if (game.canUseTrap(t)) L.push('', cs(0x3209), cs(0x3222), cs(0x323a));
+    else L.push(cs(0x3177), cs(0x318f), cs(0x31a9), cs(0x31c0), cs(0x31d9), cs(0x31f0));
+    while (L.length < 8) L.push('');
+    paneShow(L);
+  }
+  // ---- I, 5: the other magic items (14A8:E221) ----
+  async function otherItemsFlow() {
+    const p = game.player, it = p.items;
+    const page = async (n) => { paneShow(A.hints[n] ?? []); await keyWait(); };
+    paneShow(A.hints[0x13] ?? []);
+    const k = await digitMenu(1, 6) - 0x30;
+    let none = false;
+    if (k === 1) {   // a floor slosher, which is not used up
+      if (!it.slosher) none = true;
+      else if (game.floor > 0x4b) await paneNotice([0x71c5, 0x45cd, 0x4a75, 0x45cd, 0x45cd, 0x45cd, 0x45cd, 0x45cd].map(cs));
+      else {
+        await paneNotice([0x71dd, 0x71fa, 0x45cd, 0x45cd, 0x45cd, 0x45cd, 0x45cd, 0x45cd].map(cs));
+        game.changeFloor(game.floor + 1); game.relocate();
+      }
+    } else if (k === 2) {
+      if (!it.healPotion) none = true;
+      else { paneShow([]); paneText(0, 0, cs(0x7212), A.exe.u16(0x1303)); await keyWait(); paneShow([]); p.hp = p.hpMax; it.healPotion--; }
+    } else if (k === 3) {   // "win game"
+      paneShow(A.hints[0x14] ?? []);
+      const c = await digitMenu(2, 5);
+      if (c > 0x30 && c < 0x35) { await page(0x15); await page(0x16); }
+    } else if (k === 4) {
+      if (!it.seeingStone) none = true;
+      else { it.seeingStone--; await page(0x17); game.visited.fill(1); game.pruneRock(game.visited, game.floor); }   // the map is redrawn after the key
+    } else if (k === 5) {   // to town, at the last open square of a scan (E48C)
+      if (!it.teleportStone) none = true;
+      else {
+        it.teleportStone--; game.changeFloor(0);
+        for (let x = 0x14; x < 79 - 0x14; x++) for (let y = 0x14; y < 110 - 0x14; y++) if (!game.dungeon.rock(x, y, 0)) { game.x = x; game.y = y; }
+        game.resetView?.(); game.target = null; await page(0x18);
+      }
+    } else if (k === 6) {
+      const a = game.adjacent();
+      if (it.grenade && !a) await page(0x19);
+      else if (!it.grenade) none = true;
+      else if (game.bestiary.types[a.m.type].imm === 100) {
+        await paneNotice([0x722f, 0x724a, 0x45cd, 0x45cd, 0x45cd, 0x621b, 0x45cd, 0x45cd].map(cs)); await page(0x1a);
+      } else {
+        it.grenade--;
+        await paneNotice([0x7253, 0x726d, 0x45cd, 0x4a75, 0x45cd, 0x45cd, 0x45cd, 0x45cd].map(cs));
+        const lines = []; game.kill(a.m, lines); if (lines.length) game.messages = lines;
+      }
+    }
+    if (none) await paneNotice([0x7286, 0x72a0, 0x72b5, 0x72cd, 0x72e6, 0x72fe, 0x45cd, 0x4a75].map(cs));
+    paneShow([]);
   }
   // ---- P (14A8:A047) ----
   let page = null;   // a full screen of its own: { draw }
@@ -973,7 +1151,12 @@ export async function boot(canvas, status, filesOverride) {
         game.hint = -1;   // a hint stays up until the next command
         game.effectsPage = 0;
         const floorBefore = game.floor;
-        if (e.code in moves) game.step(moves[e.code]);
+        if (e.code in moves) {   // 04C1:BE04: no tip on the first step after arriving on a floor
+          game.step(moves[e.code]);
+          if (game.arrived) game.arrived = false; else if (!game.dead && game.hint < 0) walkTip();
+          const t = game.trapHere();
+          if (t >= 0 && !game.dead) trapNotice(t);   // 04C1:AC41 runs after the tip and draws over it
+        }
         else if (k === 'F') { game.fight(); if (game.loot) { const ev = game.loot; game.loot = null; showLoot(ev); } }
         else if (k === 'M') moneyView();
         else if (k === 'C') castMenu();
@@ -993,17 +1176,15 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === '|') game.player.hp += 10;   // 04C1:BB29: ten health, over the maximum too
         else if (k === 'U') { const shop = game.up(); if (shop) LOCATIONS[shop](); }
         else if (k === 'W' || k === 'A') equipMenu(k);
-        else if (k === 'D') game.down();
-        else if (k === 'Z') game.viewMode = (game.viewMode + 1) % 3;
+        else if (k === 'D') { if (game.dungeon.ladderDelta(game.x, game.y, game.floor) > 0) game.down(); else dig(); }   // 04C1:B549
+        else if (k === 'Z') zoomMenu();
+        else if (k === 'H' || e.key === 'F1') { e.preventDefault(); helpMenu(); }   // 04C1:B39B
         else if (k === 'B') {
-          // B for bricks: textured walls, then the 1992 version's styles (needs its P1).
-          if (renderer.styles === 1) game.say('THE OLDER VIEW STYLES NEED P1 FROM', "THE 1992 BEGINNER'S VERSION.");
-          else {
-            renderer.style = (renderer.style + 1) % renderer.styles;
-            try { localStorage.setItem('mw.viewStyle', String(renderer.style)); } catch { /* ignore */ }
-            const names = ['TEXTURED WALLS', 'BRICK WALLS', 'OUTLINED WALLS', 'OUTLINES, SHORT SIGHT', 'WALLS WITH ROWS', 'BRICK LINES ONLY'];
-            game.say(`VIEW STYLE: ${names[renderer.style]}.`);
-          }
+          // 04C1:BDB0: DS:4390 cycles WORLD's three wall styles, silently; in the
+          // 1992 look (the toolbar's Views button) B cycles that version's states.
+          if (renderer.oldStyle) renderer.style = renderer.style + 1 < renderer.styles ? renderer.style + 1 : 1;
+          else renderer.scene.bricks = (renderer.scene.bricks + 1) % 3;
+          try { localStorage.setItem('mw.viewStyle', String(renderer.style)); localStorage.setItem('mw.bricks', String(renderer.scene.bricks)); } catch { /* ignore */ }
         }
         else if (k === 'X') screen = 'map';
         else if (k === 'V') screen = 'stats';

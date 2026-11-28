@@ -77,6 +77,12 @@ export class Renderer {
     return this.scene.draw(this.sceneContext(g, dir), designRect(g.viewMode, dir));
   }
 
+  /** 04C1:97B8: one view drawn into any rectangle (design units). */
+  zoomView(g, dir, rect) {
+    if (this.oldStyle) { this.old.state = this.style - 1; return this.old.draw(this.oldContext(g, dir), rect); }
+    return this.scene.draw(this.sceneContext(g, dir), rect);
+  }
+
   views(g) {
     for (const dir of [0, 2, 1, 3]) this.viewport(g, dir);
   }

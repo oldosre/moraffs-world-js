@@ -40,6 +40,7 @@ export class Scene {
   constructor(video, art) {
     this.v = video;
     this.art = art;
+    this.bricks = 0;   // DS:4390, B's state
   }
 
   // ---- pixel primitives -------------------------------------------------
@@ -53,6 +54,36 @@ export class Scene {
   vspan(x, y1, y2, c) {
     if (x < 0 || x >= W) return;
     for (let y = Math.max(0, y1); y <= Math.min(H - 1, y2); y++) this.v.px[y * W + x] = c;
+  }
+  // 04C1:0ED9 (mode 9): inclusive ends; slopes in 20.12 fixed point, stepped along the longer axis.
+  line(x1, y1, x2, y2, c) {
+    if (x1 === x2) { if (y1 > y2) [y1, y2] = [y2, y1]; this.vspan(x1, y1, y2, c); return; }
+    if (x1 > x2) { [x1, x2] = [x2, x1]; [y1, y2] = [y2, y1]; }
+    if (y1 === y2) { this.hline(x1, x2, y1, c); return; }
+    const dx = x2 - x1, dy = y2 - y1;
+    if (Math.abs(dy) > Math.abs(dx)) {
+      const step = trunc(dx * 4096 / dy);
+      let acc = x1 * 4096;
+      if (y1 < y2) for (let y = y1; y <= y2; y++, acc += step) this.put(acc >> 12, y, c);
+      else { acc += dy * step; for (let y = y2; y <= y1; y++, acc += step) this.put(acc >> 12, y, c); }
+    } else {
+      const step = trunc(dy * 4096 / dx);
+      let acc = y1 * 4096;
+      for (let x = x1; x <= x2; x++, acc += step) this.put(x, acc >> 12, c);
+    }
+  }
+  // Scan-fill the quadrilateral with left edge x1 (tl..bl) and right edge x2 (tr..br), as 14A8:3813 does.
+  fillQuad(x1, x2, tl, tr, bl, br, c) {
+    const w = x2 - x1;
+    if (bl - tl > br - tr) {
+      if (tr - tl !== 0) for (let y = tl; y <= tr; y++) this.line(x1, y, x1 + trunc((y - tl) * w / (tr - tl)), y, c);
+      if (bl - br !== 0) for (let y = br; y <= bl; y++) this.line(x1, y, x1 + trunc((bl - y) * w / (bl - br)), y, c);
+      for (let y = tr; y <= br; y++) this.line(x1, y, x2, y, c);
+    } else {
+      for (let y = tl; y <= bl; y++) this.line(x1, y, x2, y, c);
+      if (tl !== tr) for (let y = tr; y <= tl; y++) this.line(x2 - trunc((y - tr) * w / (tl - tr)), y, x2, y, c);
+      if (bl !== br) for (let y = bl; y <= br; y++) this.line(x2 - trunc((br - y) * w / (br - bl)), y, x2, y, c);
+    }
   }
   // 04C1:0AD7: write `len` pixels alternating the two bytes of a colour word.
   patline(x, y, len, word) {
@@ -95,7 +126,9 @@ export class Scene {
         const D = ctx.dungeon, f = ctx.floor, x = s.px, y = s.py;
         const ahead = s.dir === 0 ? D.edge(x, y, 1, f) : s.dir === 2 ? D.edge(x, y, 0, f)
           : s.dir === 1 ? D.edge(x, y + 1, 1, f) : D.edge(x + 1, y, 0, f);
-        if (ahead === 3) this.floorCeiling(sTop, sBot, sL, sR, horizon);
+        // 14A8:1CB4: B's states 1 and 2 fill the view (black, or lines of colours 0 and 1) instead.
+        if (this.bricks > 0 && (ahead === 3 || this.bricks > 1)) for (let y = sTop; y <= sBot; y++) this.line(sL, y, sR, y, this.bricks === 1 ? 0 : y & 1);
+        else if (ahead === 3) this.floorCeiling(sTop, sBot, sL, sR, horizon);
       }
       const r = this.front(0, -d, 0, trunc(X1 + insX), trunc(Y1 + (32 - k) * insY / 16),
         trunc(X2 - insX), trunc(Y2 - k * insY / 16), 0, 0x63);
@@ -280,6 +313,15 @@ export class Scene {
     }
     const edge = s.ctx.dungeon.edge(s.px + dx, s.py + dz, horiz, s.floor);
     if (edge === 3) return 1;
+    // 14A8:333A: each wall's pattern number, from where it is; B's state 1 colours and decorates by it.
+    const X = s.px + dx, Y = s.py + dz, F = s.floor, cm = (a, b) => a - b * trunc(a / b);
+    let pat;
+    if (cm(F, 10) < 5) pat = i16(trunc((X + Y) / 3) + i16(F * 0x3d) + 5);
+    else if (cm(F, 10) < 6) pat = i16(trunc((X + 0x43) / 5) + trunc((Y + 0x2f) / 5) + i16(F * 0x3d));
+    else if (cm(F, 10) < 8) pat = i16(trunc((X + 0x15) / 4) + trunc((Y + 0x25) / 4) + i16(F * 0x3d));
+    else pat = i16(X + Y + F + 0x3a);
+    const fill = cm(i16(pat * 0x11), 13) < 4 ? 0x10 + Math.abs(i16(pat * 0x115)) % 11 : 0xd;   // DS:4394
+    pat = cm(trunc(pat / 3), 5);
     if (u2 === 0) u2 = 0x63;
     const sx1 = trunc(x1 * MAXX / 1600), sx2 = trunc(x2 * MAXX / 1600);
     const sy1 = trunc(y1 * MAXY / 1200), sy2 = trunc(y2 * MAXY / 1200);
@@ -290,9 +332,85 @@ export class Scene {
     else if (side === 0) { a = c = sy1; e = f = sy2; }
     else { a = sy1; c = s.cd58; e = sy2; f = s.cd5a; }
     if (u1 === u2) return 0;
+    if (this.bricks > 0) { this.plain(edge, pat, fill, side, sx1, sx2, a, c, e, f, sy1, sy2, u1, u2); return 0; }
     if (edge === 1) this.wallColumns(sx1, sx2, a, c, e, f, this.art.door, u1 * 2, u2 * 2);
     else this.wallColumns(sx1, sx2, a, c, e, f, this.art.wall, u1 * 4, u2 * 4);
     return 0;
+  }
+
+  // ---- B's states 1 and 2 (14A8:3813..4426) -------------------------------
+  // Corners: x1 top yt1 bottom yb1, x2 top yt2 bottom yb2.  State 1 fills the
+  // wall in its pattern's colour and decorates it by pattern; both outline
+  // it in white and draw doors as panels.
+  plain(edge, pat, fill, side, x1, x2, yt1, yt2, yb1, yb2, sy1, sy2, u1, u2) {
+    const st = this.bricks, L = (a, b, c, d, col) => this.line(a, b, c, d, col), W15 = 15;
+    const lerp = (num, a, b, den) => trunc(num * (b - a) / den);
+    if (st < 2) this.fillQuad(x1, x2, yt1, yt2, yb1, yb2, fill);
+    L(x1, yt1, x2, yt2, W15); L(x1, yb1, x2, yb2, W15);
+    if (pat !== 3 || st === 2) {
+      if (u1 === 0) L(x1, yt1, x1, yb1, W15);
+      if (u2 > 0x62) L(x2, yt2, x2, yb2, W15);
+    }
+    if (st === 1) {
+      if (pat === 2) for (let i = 0; i < 5; i++) L(x1, yt1 + trunc((yb1 - yt1) * i / 5), x2, yt2 + trunc((yb2 - yt2) * i / 5), W15);
+      if (pat < 4) {
+        const t = trunc((x2 - x1) / 3);
+        L(x1 + t, trunc((2 * yt1 + yt2) / 3), x1 + t, trunc((2 * yb1 + yb2) / 3), W15);
+        L(x2 - t, trunc((yt1 + 2 * yt2) / 3), x2 - t, trunc((yb1 + 2 * yb2) / 3), W15);
+      } else {   // bricks: five courses, the joints staggered (14A8:3B43)
+        const N = 5;
+        for (let i = 0; i < N; i++) L(x1, yt1 + trunc((yb1 - yt1) * i / N), x2, yt2 + trunc((yb2 - yt2) * i / N), W15);
+        const f24 = Math.fround(1 / (N - 1));
+        for (let i = 0; i < N; i++) {
+          for (let k = i % 2; k < N; k += 2) {
+            let v = trunc(Math.fround(Math.fround(100 * f24) * k));
+            if (v < u1 || v > u2) continue;
+            v = trunc((x2 - x1) * (v - u1) / (u2 - u1));
+            const lo = trunc((i + 1) * (yb1 - yt1) / N), hi = trunc(i * (yb1 - yt1) / N);
+            let A = v * ((yt2 + trunc(i * (yb2 - yt2) / N)) - (yt1 + hi));
+            let B = v * ((yt2 + trunc((i + 1) * (yb2 - yt2) / N)) - (yt1 + lo));
+            if (x2 > x1) { A = trunc(A / (x2 - x1)); B = trunc(B / (x2 - x1)); }
+            L(x1 + v, A + yt1 + hi, x1 + v, B + yt1 + lo, W15);
+          }
+        }
+      }
+      if (pat === 1) { L(x1, yt1, x2, yb2, 12); L(x1, yb1, x2, yt2, 12); }
+    }
+    // A door (14A8:3DBD): a panel from u 0x14 to 0x50, its top a quarter down.
+    if (edge !== 1 || u2 <= 0x12 || u1 >= 0x50) return;
+    const w = x2 - x1;
+    let xr = x1 + trunc((0x50 - u1) * w / (u2 - u1)); if (xr > x2) xr = x2;
+    let xl = x1 + trunc((0x14 - u1) * w / (u2 - u1)); if (xl < x1) xl = x1;
+    const at = (x, a, b) => a + (w ? trunc((x - x1) * (b - a) / w) : 0);
+    const rB = at(xr, yb1, yb2), rT = trunc(Math.fround((3 * at(xr, yt1, yt2) + rB) * 0.25));
+    const lB = at(xl, yb1, yb2), lT = trunc(Math.fround((3 * at(xl, yt1, yt2) + lB) * 0.25));
+    this.fillQuad(xl, xr, lT, rT, lB, rB, 7);   // DS:439E
+    const dw = xr - xl;
+    if (pat === 2 || pat === 4) {
+      for (let u = 0x1e; u < 0x47; u += 10) {
+        if (u < u1 || u > u2 || xr === xl) continue;
+        const xs = x1 + trunc((u - u1) * w / (u2 - u1));
+        L(xs, lT + trunc((xs - xl) * (rT - lT) / dw), xs, lB + trunc((xs - xl) * (rB - lB) / dw), 0);
+      }
+    }
+    const fifth = trunc(dw / 5);
+    if (lB - lT > rB - rT) { L(xl, lT, xr - fifth, rB, 13); L(xl, lB, xr - fifth, rT, 13); }
+    else if (lB - lT < rB - rT) { L(xl + fifth, lT, xr, rB, 13); L(xl + fifth, lB, xr, rT, 13); }
+    else { L(xl, lT, xr, rB, 13); L(xl, lB, xr, rT, 13); }
+    for (let i = 1; i < 6; i += 2) {
+      L(xl, lT + trunc((lB - lT) * i / 6), xr, rT + trunc((rB - rT) * i / 6), 15);
+      if (sy2 - sy1 > 0x1e) L(xl, lT + trunc((lB - lT) * i / 6) + 1, xr, rT + trunc((rB - rT) * i / 6) + 1, 14);   // DS:4392
+    }
+    const n = trunc((sy2 - sy1) / 0x23);
+    if (side !== 0) for (let i = 0; i < n; i++) L(xl, lB - i, xr, rB - i, 0);   // DS:4398
+    for (let i = 0; i < n; i++) {
+      if (i === 0) { L(xl, lT, xl, lB, 14); L(xr, rT, xr, rB, 14); L(xl, lT, xr, rT, 14); }
+      else if (side !== 0) {
+        if (xl !== x1 && side !== -1) L(xl + i, lT, xl + i, lB, fill);
+        if (xr !== x2 && side !== 1) L(xr - i, rT, xr - i, rB, fill);
+        L(xl + 1, lT + i, xr - 1, rT + i, fill);
+      }
+    }
   }
 
   // ---- texture column blitter (14A8:04D3, mode 9) ---------------------------

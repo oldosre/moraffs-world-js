@@ -473,6 +473,7 @@ export class Game {
     this.target = null; this.announced = -1;
     this.loadMonsters();
     this.hint = this.floorHint(f);
+    this.arrived = true;   // DS:11E5: the next step shows no walking tip
     if (this.dungeon.rock(this.x, this.y, f) || this.monsterAt(this.x, this.y)) this.relocate();
     this.resetView();
     return true;
@@ -586,15 +587,14 @@ export class Game {
     return true;
   }
 
+  /** 04C1:AC9C: the prompt under the back view (a DS offset): trap door, up (or a town place), down, or dig. */
   prompt() {
     const D = this.dungeon, f = this.floor;
-    const shop = D.shopType(this.x, this.y, f);
-    if (shop) return `'U' FOR ${['', 'STORE', 'TEMPLE', 'BANK', 'INN', 'WILDERNESS EXIT'][shop]}`;
+    if (this.canUseTrap(this.trapHere())) return 0x3264;   // 04C1:ACB1: only when A791 found its key
     const l = D.ladderDelta(this.x, this.y, f);
-    if (l < 0) return "'U' TO GO UP";
-    if (l > 0) return "'D' TO GO DOWN";
-    const t = this.trapHere();
-    if (t >= 0) return this.canUseTrap(t) ? `'K': TRAP DOOR TO ${t}` : `TRAP DOOR TO ${t} NEEDS KEY`;
-    return '';
+    if (l < 0 || (f === 0 && D.shopType(this.x, this.y, 0))) return 0x3290;
+    if (l > 0) return 0x327d;
+    return 0x32a1;
   }
+
 }

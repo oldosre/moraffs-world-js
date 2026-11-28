@@ -36,7 +36,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.20 — the original's command screens)
+## Status (v0.21 — help, zoom, digging, tips and B)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -234,8 +234,8 @@ was imported. JSON export and import work as before.
 
 v0.17 adds the look of the 1992 Beginner's Version (4.0) as an
 alternative. Copy that version's picture file `P1` into your game folder;
-then `B` (for bricks, as in that version) steps through the view styles:
-the usual textured walls, then the old renderer's filled bricks, outlines,
+then the **Views** button switches to it, and `B` (for bricks, as in that
+version) steps through the old renderer's filled bricks, outlines,
 outlines with short sight, rows and brick lines. The old renderer is
 transcribed from that version's WORLD.EXE (segment 1738): flat-coloured
 floors and ceilings, shaded wall polygons with brick lines, drawn doors,
@@ -287,11 +287,42 @@ spell's page from SPELLS.HLP (copy it into your game folder); `I`
 the pill menu (14A8:9AC0). Messages that end with "hit any key" wait for one
 and then clear, as 04C1:22FF does; menus ignore keys that are not choices.
 
-Still to come from the comparison: `I`'s "other" items (14A8:E221); what a
-spell says when cast; the help menu (`F1`/`H`); `Z`'s zoom choices; the
-original's three `B` settings; digging with `D`; the dig and ladder hints
-under the views and the front view's coloured border; the tip after your
-first move; then fights, the speaker, the mouse and the palette.
+v0.21 carries on through the rest of the command keys. `F1` or `H` opens
+the original's help menu (04C1:B39B), each topic's pages read from the
+help files in your game folder; any key that is not a topic leaves it. `Z`
+shows WORLD's zoom instructions: an arrow key enlarges that one view, with
+the name of a monster standing there, and `Z` again steps through the view
+layouts. `D` climbs down a ladder or, anywhere else, digs (04C1:A19D): it
+asks first, refuses deeper than floor 120, lets nearby monsters close in,
+and lands you on the next open floor down. The line under the front view
+says what you can do where you stand (dig, climb, go up or into a place,
+or use a trap door when you hold its key). Your first step shows the
+original's walking tip, and later steps now and then show another tip or
+a warning (low health, too deep for your level, overloaded, a level to
+gain, low spell points, disease, no raise dead, poison), as 14A8:9383
+does; the step after arriving on a floor shows none. Stepping onto a trap
+door shows WORLD's own eight lines about its key (04C1:A791). `I`'s
+"other" items follow 14A8:E221: the slosher, healing potions, the pages
+about winning, the seeing stone (the floor's map once you hit a key), the
+teleport stone, grenades, and the notice when you have none.
+
+`B` now steps silently through WORLD 6.1's three wall settings (14A8:31F3):
+the textured walls; plain filled walls with white edges, patterned with
+thirds, rows, a red cross or bricks, and doors drawn as panels; and the
+same with the view striped instead of floored. These vector walls stay the
+default. The 1992 look moves to the **Views** button under the screen
+(with that version's `P1` in your game folder), and while it is on, `B`
+steps through its states as before. The bitmap font, the Pixie and the
+cheats are unchanged.
+
+The coloured frame DOSBox shows inside the front view, with a small square
+in it, is the original's mouse: the hot zone under the pointer is filled
+with cycling colours, and the square is the pointer itself. It comes with
+the mouse.
+
+Still to come from the comparison: fights (the monsters' turns, their
+panels and what a spell says when cast), the speaker, the mouse and the
+palette's timing.
 
 Not yet: spell help pages; fast move and invisibility are recorded but have
 no effect yet.
