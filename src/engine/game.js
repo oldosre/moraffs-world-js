@@ -3,8 +3,9 @@ import { Dungeon, MAP_W, MAP_H, RULES } from './dungeon.js';
 import { generateFloor, advanceMonsters, placeDragon } from './monsters.js';
 import { playerAttack, monsterTurn, opsWriter, TONES } from './combat.js';
 import { upgradeQuest, dragonFor, QUEST_FIRST, QUEST_FLOORS } from './quest.js';
-import { tickEffects, clearBattleEffects, battleEffect, preparationEffect, permanentEffect, payForCast, available, needsMonster, CAT, SOURCE, PILL_EFFECT } from './spells.js';
+import { tickEffects, clearBattleEffects, payForCast, available, CAT, SOURCE, PILL_EFFECT } from './spells.js';
 import { PILLS } from './loot.js';
+import { castSpell } from './cast.js';
 import { CLASS } from './character.js';
 import { moveCost } from './weight.js';
 
@@ -221,57 +222,20 @@ export class Game {
    * Cast a spell (from book or item).  `target` is the created spell for the
    * scroll/wand-making permanent spells.  Returns {ok, lines}.
    */
-  cast(cat, idx, source, names, target) {
-    const p = this.player, level = Math.trunc(idx / 3) + 1, name = names[cat][idx];
-    const a = this.adjacent();
-    if (!this.canUse(cat, idx, source)) return { ok: false, lines: ['YOU CANNOT USE THAT SPELL.'] };
-    if (cat === CAT.PERMANENT && (a || this.floor !== 0)) return { ok: false, lines: ['PERMANENT SPELLS TAKE A MONTH', 'AND MUST BE CAST IN TOWN.'] };
-    if (cat === CAT.PREPARATION && a) return { ok: false, lines: ['NO TIME TO PREPARE IN BATTLE.'] };
-    if (cat >= CAT.WIZARD && !a && needsMonster(cat, idx)) return { ok: false, lines: ['THERE IS NO MONSTER TO', 'CAST THAT SPELL ON.'] };
-    if (source === SOURCE.BOOK && p.sp < level && !this.cheats.freeSpells) return { ok: false, lines: [`YOU NEED ${level} SPELL POINTS.`] };
-    const lines = [`${name}!`];
-    if (cat === CAT.PERMANENT) {
-      const m = permanentEffect(p, idx, target);
-      if (!m) return { ok: false, lines: ['THAT WOULD HAVE NO EFFECT.'] };
-      this.pay(cat, idx, source); lines.push(m); this.messages = lines; return { ok: true, lines };
-    }
-    if (cat === CAT.PREPARATION) {
-      const m = preparationEffect(this.rng, this, idx);
-      if (!m) return { ok: false, lines: ['THAT CANNOT WORK HERE.'] };
-      const f0 = this.floor;
-      this.pay(cat, idx, source); lines.push(m);
-      this.castTime(this.floor !== f0 ? 1 : 100, lines);
-      if (p.hp <= 0) this.dead = true;
-      this.messages = lines; return { ok: true, lines };
-    }
-    const t = a ? this.bestiary.types[a.m.type] : null;
-    const r = battleEffect(this.rng, this, cat, idx, a?.m ?? null, t);
-    if (r.kind === 'passWall') {
-      // 04C1:D195: jump 2..19 squares the chosen way to the first open square.
-      if (target === undefined || target === null) return { ok: false, needDir: true, lines: [] };
-      const to = this.passWallTarget(target);
-      if (!to) return { ok: false, lines: ['THE SPELL FINDS NO OPEN', 'SQUARE THAT WAY.'] };
-      this.pay(cat, idx, source);
-      this.x = to[0]; this.y = to[1]; this.mapOrigin = null; this.reveal();
-      lines.push('YOU PASS THROUGH THE WALLS.');
-      this.castTime(10, lines);
-      if (p.hp <= 0) this.dead = true;
-      this.messages = lines;
-      return { ok: true, lines };
-    }
-    if (r.kind === 'fail' && r.msg === 'THAT SPELL IS ALREADY IN EFFECT.') return { ok: false, lines: [r.msg] };
+  /**
+   * Cast spell `idx` of family `cat` from `source` (04C1:F6F8): the spell itself
+   * is cast.js's transcription of 04C1:D358; when it works it is paid for, time
+   * passes (a month, 100 or 10 units, or 1 when it moved you to another floor),
+   * and a monster brought below one point dies.
+   */
+  async castSpell(cat, idx, source, io) {
+    const f0 = this.floor, target = this.adjacent()?.m;
+    if (!await castSpell(this, cat, Math.trunc(idx / 3), idx % 3, io)) return false;
     this.pay(cat, idx, source);
-    if (r.kind === 'damage') {
-      a.m.hp -= r.amount; lines.push(`IT DOES ${r.amount} POINTS.`);
-      if (a.m.hp <= 0) this.kill(a.m, lines);
-    } else if (r.kind === 'kill') this.kill(a.m, lines);
-    else if (r.kind === 'banish') { this.banish(a.m); lines.push('THE MONSTER VANISHES.'); }
-    else if (r.kind === 'escape') { this.relocate(); lines.push('YOU SLIP AWAY.'); }
-    else lines.push(r.msg);
-    this.castTime(10, lines);
-    if (p.hp <= 0) this.dead = true;
-    this.messages = lines;
-    return { ok: true, lines };
+    const lines = [];
+    this.castTime(this.floor !== f0 ? 1 : cat === CAT.PERMANENT ? 2592000 : cat === CAT.PREPARATION ? 100 : 10, lines);
+    if (target && target.hp < 1 && this.monsters.includes(target)) this.kill(target, lines);   // 04C1:BED0
+    return true;
   }
 
   passWallTarget(d) {

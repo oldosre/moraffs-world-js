@@ -19,7 +19,7 @@ import { upgradeCharacter } from './engine/equipment.js';
 import { weaponAllowed, armorAllowed } from './engine/equipment.js';
 import * as Town from './engine/town.js';
 import { STONES, ITEM_NAMES, monsterXp } from './engine/loot.js';
-import { CAT, SOURCE, CAT_NAMES, CREATE, available, canReadBook, PILL_EFFECT } from './engine/spells.js';
+import { SOURCE } from './engine/spells.js';
 import { CLASS, experienceForLevel } from './engine/character.js';
 import { treasure } from './engine/treasure.js';
 import { loadedWeight, tooHeavyForStones, dropItem, COINS } from './engine/weight.js';
@@ -767,7 +767,10 @@ export async function boot(canvas, status, filesOverride) {
       paneShow(spellHelp(cat * 30 + idx));
       await keyWait(); paneShow([]); return;
     }
-    doCast(cat, idx, [SOURCE.BOOK, SOURCE.SCROLL, SOURCE.WAND, SOURCE.PAPER][src - 1]);
+    // The spell list cleared the top of the screen; WORLD redraws the views only when the command is over.
+    overlay = () => video.fill(SX(0x2d0), 0, W, SY(0x1ac), 0);
+    await doCast(cat, idx, [SOURCE.BOOK, SOURCE.SCROLL, SOURCE.WAND, SOURCE.PAPER][src - 1]);
+    overlay = null;
   }
   function castMenu() { runFlow(() => castFlow(1)); }
   /** I (04C1:BC03): which kind of magic to use. */
@@ -1014,53 +1017,15 @@ export async function boot(canvas, status, filesOverride) {
 
   // ---- magic ----
   const SN = () => A.spellNames;
-  const LEVEL_COLORS = [6, 8, 3, 4, 5, 7, 6, 8, 3, 4];
-  function afterAction(lines) {
-    if (lines) message(lines, () => { if (!busy) runFlow(() => {}); });
-    else if (!busy) runFlow(() => {});
-  }
-  function spellGrid(title, cat, entryFor, onPick, foot) {
-    ui = { kind: 'grid', title, foot, entries: Array.from({ length: 30 }, (_, i) => entryFor(i)), onPick };
-  }
-  function bookEntry(cat) {
-    const p = game.player;
-    return (i) => ({ text: `${SN()[cat][i]} (${Math.trunc(i / 3) + 1})`, ok: game.canUse(cat, i, SOURCE.BOOK), color: LEVEL_COLORS[Math.trunc(i / 3)] });
-  }
-  function doCast(cat, i, source) {
-    if (cat === CAT.PERMANENT && CREATE[i] && game.canUse(cat, i, source)) {
-      const [kind, maxLevel] = CREATE[i];
-      return menu([[`CREATE A ${kind.toUpperCase()} OF WHICH TYPE?`, 4]],
-        [{ text: 'PREPARATION' }, { text: 'WIZARD BATTLE' }, { text: 'PRIEST BATTLE' }], (n) => {
-          const tc = n + 1;
-          spellGrid(`${kind.toUpperCase()} SPELL, UP TO LEVEL ${maxLevel}:`, tc,
-            (j) => ({ text: `${SN()[tc][j]} (${Math.trunc(j / 3) + 1})`, ok: Math.trunc(j / 3) < maxLevel, color: LEVEL_COLORS[Math.trunc(j / 3)] }),
-            (j) => {
-              if (Math.trunc(j / 3) >= maxLevel) return;
-              ui = null; const r = game.cast(cat, i, source, SN(), { cat: tc, idx: j }); afterAction(r.lines);
-            });
-        });
-    }
-    ui = null;
-    const r = game.cast(cat, i, source, SN());
-    if (r.needDir) {
-      // 04C1:D195: pass wall asks which way.
-      return menu([['PASS WALL: WHICH WAY?', 4]], ['NORTH (UP)', 'SOUTH (DOWN)', 'EAST (RIGHT)', 'WEST (LEFT)'].map((text) => ({ text })),
-        (n) => { ui = null; afterAction(game.cast(cat, i, source, SN(), [0, 1, 3, 2][n]).lines); });
-    }
-    afterAction(r.lines);
-  }
-
-
-  function otherItems() {
-    const p = game.player;
-    const keys = ['slosher', 'healPotion', 'seeingStone', 'teleportStone', 'grenade'];
-    menu([['USE WHICH ITEM?', 8]], keys.map((k) => ({ text: `${ITEM_NAMES[k]} (${p.items[k]})`, dim: !p.items[k] })), (i) => {
-      const r = game.useItem(keys[i]);
-      if (!r) return message(['YOU DO NOT HAVE ONE.']);
-      ui = null; afterAction(r);
-    });
-  }
-
+  /** The page side of cast.js (04C1:D358). */
+  const castIo = {
+    ...treasureIo,
+    pick: (lines, lo, hi) => pickLine(lines, lo, hi),
+    async raw() { const k = await keyWait(); return k === 'Escape' ? 0x1b : k.length === 1 ? k.charCodeAt(0) : 0; },
+    names: () => SN(),
+    mouse: false,
+  };
+  async function doCast(cat, i, source) { await game.castSpell(cat, i, source, castIo); }
 
   /** 04C1:726F: with a raise dead contract, H.BIN's pages 0x1E and 0x1F; without one, page 0x20 and the end. */
   function onDeath() {

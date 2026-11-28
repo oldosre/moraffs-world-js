@@ -36,7 +36,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.22 — fights, treasure and the speaker)
+## Status (v0.23 — spells as WORLD casts them)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -354,11 +354,30 @@ measured in DOSBox (WORLD turns it once per pass of its input loop).
 Characters imported from DOS files could not hit or be hit before this
 release (a fighting bonus at DS:C8B9 was not read); it is read now.
 
-Still to come from the comparison: what each spell says when cast, and the
-mouse (its hot zones, the cycling frame round the zone under the pointer,
-and clicks).
+v0.23 replaces the spell effects, which came from the native port's
+reconstruction, with WORLD's own spell routine (04C1:D358), transcribed spell
+by spell in `src/engine/cast.js` and checked against DOSBox. Each of the 120
+spells now does what WORLD's does and says what it says, in its words:
+damage spells describe the blast and its points; protection and power weapon
+shimmer, and cast again at the same level they last 60 moves longer; the
+resistances, slow, sleep (which works only now and then on a strong monster,
+and says so), strength and speed, cures, and the notices for having no
+monster, a spell already cast, or one that would be redundant. Go away,
+autokill, drain and hold meet the monsters that laugh at magic. Permanent
+enchantments let you choose which of your weapons or armour to enchant, and
+the scroll and wand spells walk WORLD's kind, level and spell menus. Rise,
+sink and plunge have WORLD's depth limits (the travel cheat still lifts
+them), and detect level and detect position show their lines. A spell that
+works costs its points and its time; one that is refused or cancelled costs
+nothing. While a spell's lines are up, the views stay cleared as in WORLD.
+Some results differ from earlier builds because of this, for example the
+priest's protection is level 1, enchanting can lower a weapon's bonus, the
+health spells raise only the maximum, and youth halves your age.
 
-Not yet: spell help pages; fast move and invisibility are recorded but have
+Still to come from the comparison: the mouse (its hot zones, the cycling
+frame round the zone under the pointer, and clicks).
+
+Not yet: fast move and invisibility are recorded but have
 no effect yet.
 
 Values come from the original EXE, so a few differ from the native port,
@@ -385,7 +404,8 @@ src/engine/equipment.js  class restrictions, save upgrades
 src/engine/town.js       store, temple, bank, inn rules
 src/engine/loot.js       stone piles, experience, inventories
 src/engine/treasure.js   what a kill leaves, as WORLD tells it (14A8:D51C)
-src/engine/spells.js     spellbooks, spell effects, effect timers
+src/engine/spells.js     spellbooks, costs, effect timers
+src/engine/cast.js       what each spell does and says (04C1:D358)
 src/engine/weight.js     carrying weight and dropping
 src/engine/quest.js      dragon quest
 src/engine/vanilla.js    DOS character files

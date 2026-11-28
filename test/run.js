@@ -397,73 +397,82 @@ const autoIo = (digit = 0x31, letter = 'A') => {
       if (!D.rock(x, y, 5) && !g.monsterAt(x, y) && D.between(x, y, m.x, m.y, 5) === 3) { g.x = x; g.y = y; g.facing = d; return { g, p, m }; }
     }
   };
-  await t5('battle damage spell costs its level in SP and hurts the monster', () => {
+  /** A page for cast.js: every question answered from `ans`, every notice's first line kept. */
+  const castPage = (ans = {}) => {
+    const seen = [];
+    return { seen, cs: (o) => exe.cstr(o), u16: (o) => exe.u16(o), names: () => names, mouse: false,
+      notice: async (L) => { seen.push(L[0]); }, show: (L) => { seen.push(L[0]); }, key: async () => {},
+      pick: async () => (ans.pick ?? []).shift() ?? -1, digit: async () => (ans.digit ?? []).shift() ?? 0x1b,
+      raw: async () => (ans.raw ?? []).shift() ?? 0x1b, text: () => {}, clear: () => {}, delay: async () => {} };
+  };
+  const C = (g, cat, idx, src, ans) => { const io = castPage(ans); return g.castSpell(cat, idx, src, io).then((ok) => ({ ok, seen: io.seen })); };
+  await t5('battle damage spell costs its level in SP and hurts the monster, in WORLD\'s words', async () => {
     const { g, p, m } = fightGame(2, 3);
     const hp = m.hp, sp = p.sp;
-    const r = g.cast(S.CAT.WIZARD, 7, S.SOURCE.BOOK, names); // a fixed-50 spell
-    assert.ok(r.ok); assert.equal(p.sp, sp - 3);
+    const r = await C(g, S.CAT.WIZARD, 7, S.SOURCE.BOOK); // magic missile: 50
+    assert.ok(r.ok); assert.equal(p.sp, sp - 3); assert.equal(r.seen[0], exe.cstr(0x3eee));
     assert.ok(m.hp === hp - 50 || !g.monsters.includes(m));
   });
-  await t5('battle spells refuse without a monster; permanent spells need town', () => {
+  await t5('battle spells on a monster refuse without one, and cost nothing', async () => {
     const p = mk(2); p.sp = 50; p.spMax = 50;
     const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
-    assert.ok(!g.cast(S.CAT.WIZARD, 1, S.SOURCE.BOOK, names).ok);
-    g.changeFloor(3); assert.ok(!g.cast(S.CAT.PERMANENT, 1, S.SOURCE.BOOK, names).ok);
+    const r = await C(g, S.CAT.WIZARD, 1, S.SOURCE.BOOK);
+    assert.ok(!r.ok); assert.equal(r.seen[0], exe.cstr(0x354f)); assert.equal(p.sp, 50);
   });
-  await t5('permanent spell in town spends SP and max SP; enchant feeds combat', () => {
+  await t5('permanent enchantments pick from your weapons; the same spell again is allowed', async () => {
+    const p = mk(2); p.sp = p.spMax = 50; p.weapons[3] = 1;
+    const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
+    assert.ok((await C(g, S.CAT.PERMANENT, 6, S.SOURCE.BOOK, { pick: [4] })).ok); // weapon +2 on slot 4
+    assert.equal(p.wEnchant[3], 2); assert.equal(p.spMax, 47);
+    assert.ok(!(await C(g, S.CAT.PERMANENT, 6, S.SOURCE.BOOK, { pick: [6] })).ok, 'an empty slot is no cast');
+    assert.ok((await C(g, S.CAT.PERMANENT, 8, S.SOURCE.BOOK)).ok); assert.equal(p.ringProt, 1);
+    assert.ok(!(await C(g, S.CAT.PERMANENT, 8, S.SOURCE.BOOK)).ok, 'a ring as good already is redundant');
+  });
+  await t5('scroll writing walks kind, level and spell; fighters read only papers', async () => {
     const p = mk(2); p.sp = p.spMax = 50;
     const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
-    const r = g.cast(S.CAT.PERMANENT, 6, S.SOURCE.BOOK, names); // weapon +2
-    assert.ok(r.ok); assert.equal(p.wEnchant[0], 2); assert.equal(p.spMax, 47); assert.equal(p.sp, 47);
-    assert.ok(!g.cast(S.CAT.PERMANENT, 6, S.SOURCE.BOOK, names).ok, 'no effect twice');
-  });
-  await t5('scroll creation, then fighters read only papers', () => {
-    const p = mk(2); p.sp = p.spMax = 50;
-    const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
-    assert.ok(g.cast(S.CAT.PERMANENT, 2, S.SOURCE.BOOK, names, { cat: S.CAT.WIZARD, idx: 5 }).ok);
-    assert.equal(p.scrolls[S.CAT.WIZARD][5], 1);
+    const r = await C(g, S.CAT.PERMANENT, 2, S.SOURCE.BOOK, { digit: [0x32], raw: [0x34, 0x32], pick: [3] });   // level 4 refused, then 2
+    assert.ok(r.ok); assert.equal(p.scrolls[S.CAT.WIZARD][5], 1); assert.ok(r.seen.includes(exe.cstr(0x3700)));
     const f = mk(0); f.scrolls[2][5] = 1; f.papers[2][5] = 1;
     assert.ok(!S.available(f, 2, 5, S.SOURCE.SCROLL)); assert.ok(S.available(f, 2, 5, S.SOURCE.PAPER));
   });
-  await t5('wand charge used; sleep stops counterattacks; effects expire', () => {
+  await t5('wand charge used; sleep; protection again lasts longer; effects expire', async () => {
     const { g, p, m } = fightGame(3, 5);
-    p.wands[S.CAT.WIZARD][0] = 2; m.level = 1;
-    g.cast(S.CAT.WIZARD, 0, S.SOURCE.WAND, names);
-    assert.equal(p.wands[S.CAT.WIZARD][0], 1);
-    assert.ok(m.asleep > 0 || best.types[m.type].imm >= 100);
-    g.cast(S.CAT.PRIEST, 1, S.SOURCE.BOOK, names) ; // may be unknown for wizard -> refused
-    p.spells[S.CAT.WIZARD][2] = 1; g.cast(S.CAT.WIZARD, 2, S.SOURCE.BOOK, names);
-    assert.equal(p.eff.protect, 1);
-    for (let i = 0; i < 70; i++) S.tickEffects(p);
+    p.wands[S.CAT.WIZARD][0] = 2; m.level = 0;
+    await C(g, S.CAT.WIZARD, 0, S.SOURCE.WAND);
+    assert.equal(p.wands[S.CAT.WIZARD][0], 1); assert.ok(m.asleep > 0);
+    p.spells[S.CAT.WIZARD][2] = 1; await C(g, S.CAT.WIZARD, 2, S.SOURCE.BOOK);
+    assert.equal(p.eff.protect, 1); assert.equal(p.eff.protectTurns, 60);
+    const r = await C(g, S.CAT.WIZARD, 2, S.SOURCE.BOOK); assert.equal(r.seen[0], exe.cstr(0x399e)); assert.equal(p.eff.protectTurns, 120);
+    for (let i = 0; i < 130; i++) S.tickEffects(p);
     assert.equal(p.eff.protect, 0);
   });
-  await t5('self spells work with no monster, last 60 moves, and end on a ladder', () => {
+  await t5('self spells work with no monster, last 60 moves, and end on a ladder', async () => {
     const { g, p } = fightGame(3, 5);
     g.monsters = []; g.facing = 0;
     const W = S.CAT.WIZARD; p.spells[W].fill(1); p.sp = p.spMax = 999;
     const str0 = p.str, sp0 = p.sp;
-    assert.ok(!g.cast(W, 0, S.SOURCE.BOOK, names).ok);          // sleep needs a monster
+    assert.ok(!(await C(g, W, 0, S.SOURCE.BOOK)).ok);          // sleep needs a monster
     assert.equal(p.sp, sp0);
-    assert.ok(g.cast(W, 4, S.SOURCE.BOOK, names).ok); assert.equal(p.str, str0 + 7);
-    assert.ok(!g.cast(W, 4, S.SOURCE.BOOK, names).ok); assert.equal(p.str, str0 + 7);   // no stacking
-    assert.ok(g.cast(W, 2, S.SOURCE.BOOK, names).ok); assert.equal(p.eff.protect, 1);
-    for (let i = 0; i < 30; i++) g.fight();                      // swings do not use up the spell
+    assert.ok((await C(g, W, 4, S.SOURCE.BOOK)).ok); assert.equal(p.str, str0 + 7);
+    assert.ok(!(await C(g, W, 4, S.SOURCE.BOOK)).ok); assert.equal(p.str, str0 + 7);   // no stacking
+    for (let i = 0; i < 30; i++) g.fight();
     assert.equal(p.eff.battleStr, 60);
     for (let i = 0; i < 59; i++) g.wait();
-    assert.equal(p.str, str0 + 7); g.wait(); assert.equal(p.str, str0); assert.equal(p.eff.protect, 0);
-    g.cast(W, 4, S.SOURCE.BOOK, names); assert.equal(p.str, str0 + 7);
+    assert.equal(p.str, str0 + 7); g.wait(); assert.equal(p.str, str0);
+    await C(g, W, 4, S.SOURCE.BOOK); assert.equal(p.str, str0 + 7);
     S.clearBattleEffects(p); assert.equal(p.str, str0);
-    const r = g.cast(W, 19, S.SOURCE.BOOK, names); assert.ok(r.needDir);
+    assert.ok(!(await C(g, W, 19, S.SOURCE.BOOK)).ok, 'pass wall cancelled');
     const x0 = g.x, y0 = g.y;
     let moved = false;
-    for (const d of [0, 1, 2, 3]) if (g.passWallTarget(d)) { assert.ok(g.cast(W, 19, S.SOURCE.BOOK, names, d).ok); moved = true; break; }
+    for (const d of [0, 1, 2, 3]) if (g.passWallTarget([0, 1, 3, 2][d])) { assert.ok((await C(g, W, 19, S.SOURCE.BOOK, { digit: [0x31 + d] })).ok); moved = true; break; }
     if (moved) assert.ok(g.x !== x0 || g.y !== y0);
   });
-  await t5('preparation enchantments clear at the inn; pills trade stats', () => {
+  await t5('preparation enchantments clear at the inn; pills trade stats', async () => {
     const p = mk(4); p.sp = p.spMax = 30; p.jewels = 100;
     const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
     const str = p.str;
-    p.spells[1][8] = 1; assert.ok(g.cast(1, 8, S.SOURCE.BOOK, names).ok); assert.equal(p.str, str + 5);
+    p.spells[1][8] = 1; assert.ok((await C(g, 1, 8, S.SOURCE.BOOK)).ok); assert.equal(p.str, str + 5);
     TownMod.innRest(new Rng(1), p);
     assert.equal(p.str, str); assert.equal(p.eff.strBonus, 0);
     p.pills[1] = 1; const int0 = p.int, agi0 = p.agi; g.takePill('GREEN');
@@ -630,7 +639,7 @@ const autoIo = (digit = 0x31, letter = 'A') => {
       const t = D.pitfallTarget(x, y, f); if (t !== f) assert.ok(t <= 180, `chute ${f}->${t}`);
     }
   });
-  await t5('cheats: one-hit kills, free spells, unlimited rise and sink', () => {
+  await t5('cheats: one-hit kills, free spells, unlimited rise and sink', async () => {
     const p = mk(), g = game(p); g.changeFloor(30);
     g.cheats.oneHit = true;
     const m = g.monsters.find((q) => [0, 1, 2, 3].some((d) => g.dungeon.between(q.x, q.y, q.x + [0, 0, -1, 1][d], q.y + [-1, 1, 0, 0][d], 30) === 3));
@@ -640,11 +649,14 @@ const autoIo = (digit = 0x31, letter = 'A') => {
     const S2 = { BOOK: 0 };
     p.sp = 0; p.cls = 0;
     assert.ok(!g.canUse(2, 4, S2.BOOK)); g.cheats.freeSpells = true; assert.ok(g.canUse(2, 4, S2.BOOK));
-    const names = exeMod.readSpellNames(exe); const r = g.cast(2, 4, S2.BOOK, names); assert.ok(r.ok); assert.equal(p.sp, 0);
-    g.changeFloor(100); g.monsters = []; p.spells[1].fill(1);
-    assert.ok(!g.cast(1, 11, S2.BOOK, names).ok || g.floor === 100);
-    g.cheats.travel = true; assert.ok(g.cast(1, 11, S2.BOOK, names).ok); assert.equal(g.floor, 101);
-    p.items.slosher = 1; g.useItem('slosher'); assert.equal(g.floor, 102);
+    const names = exeMod.readSpellNames(exe);
+    const io = { cs: (o) => exe.cstr(o), u16: (o) => exe.u16(o), names: () => names, notice: async () => {}, show: () => {}, key: async () => {},
+      pick: async () => -1, digit: async () => 0x1b, raw: async () => 0x1b };
+    assert.ok(await g.castSpell(2, 4, S2.BOOK, io)); assert.equal(p.sp, 0);
+    g.changeFloor(124); g.monsters = []; p.spells[1].fill(1);
+    assert.ok(!await g.castSpell(1, 11, S2.BOOK, io)); assert.equal(g.floor, 124);   // 04C1:D878: not below 123
+    g.cheats.travel = true; assert.ok(await g.castSpell(1, 11, S2.BOOK, io)); assert.equal(g.floor, 125);
+    p.items.slosher = 1; g.useItem('slosher'); assert.equal(g.floor, 126);
   });
   console.log(`${n} quest tests passed`);
 }
