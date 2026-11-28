@@ -28,7 +28,7 @@ import { drawRelief, wildPalette, markerAt } from './engine/wildrender.js';
 
 const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC', 'WALL.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
-const OPTIONAL = ['24.HLP', 'P1', '800X600.FNT'];   // wilderness help; the 1992 version's pictures and lettering
+const OPTIONAL = ['24.HLP', 'P1', '800X600.FNT', 'SPELLS.HLP'];   // wilderness help; the 1992 version's pictures and lettering; spell descriptions
 
 async function fetchFiles() {
   const out = {};
@@ -59,6 +59,7 @@ export function loadAssets(f) {
     hints: readHints(f['H.BIN']),
     worldmap: f['WORLDMAP.BIN'],
     wildHelp: readHelp(f['24.HLP']),
+    spellsHlp: f['SPELLS.HLP'] ?? null,
     ...oldAssets(f['P1']),
     fnt800: f['800X600.FNT'],
   };
@@ -186,13 +187,14 @@ export async function boot(canvas, status, filesOverride) {
       game.note = [T.fighting, T.inView[foe.dir] + T.view, T.mtype + A.bestiary.types[foe.m.type].name];
     } else game.note = null;
     // Hints, and the lines 04C1:22FF / 22D7 put in the message area, are drawn by 04C1:216B.
-    const hint = game.hint >= 0 ? A.hints[game.hint] : game.messages?.pane ? game.messages : null;
+    const m = game.messages, hint = game.hint >= 0 ? A.hints[game.hint] : m?.pane && (m.some(Boolean) || m.texts?.length) ? m : null;
     if (hint) {
       // 04C1:216B: eight orange lines from y 0x28, long ones fitted to 0x29E.
       hint.forEach((line, i) => {
         if (line.length > 26) sf.fit(video, 0, 0x28 + i * 0x32, 0x29e, 0, line, 5);
         else D(0, 0x28 + i * 0x32, line, 5);
       });
+      for (const [x, y, str, c] of hint.texts ?? []) D(x, y, str, c);   // 236A:0B14
     } else if (game.effectsPage) {
       // 04C1:7421: each active effect on its own fixed row (colour, y).
       const p = game.player, e = p.eff ?? {}, L = A.statsText.effects, a = game.target;
@@ -227,6 +229,7 @@ export async function boot(canvas, status, filesOverride) {
     if (pr) sf.fit(video, 0x2da, 0x48d, 0x47e, 0, pr, C.PROMPT_ORANGE);
     monsterLabel();
     drawUi();
+    overlay?.();
   }
 
   function draw() {
@@ -235,10 +238,12 @@ export async function boot(canvas, status, filesOverride) {
       video.palette = buildPalette(game.floor);
       video.clear(0);
       renderer.minimap(game, renderer.expandedRect());
-      D(0, 0x47e, `FLOOR ${game.floor} - THE WHOLE LEVEL. HIT ANY KEY.`, 15);
+      D(0, 0x47e, A.exe.cstr(0x340b), 15);   // 04C1:A8D7
       // 04C1:A8D7: on a dragon's floor the map also points the way to it.
       const dir = game.dragonDirection();
       if (dir >= 0) D(0x4b0, 0x442, A.statsText.go[dir], 4);
+    } else if (screen === 'page') {
+      page?.draw();
     } else if (screen === 'stats') {
       drawExplore();
       drawStats();
@@ -392,27 +397,7 @@ export async function boot(canvas, status, filesOverride) {
     if (k >= '1' && k <= '9' && n <= cur.items.length) cur.onPick(n - 1);
   }
 
-  // ---- equipment menus (W / A) ----
-  function equipMenu(kind) {
-    const p = game.player, isW = kind === 'W';
-    const table = isW ? A.tables.weapons : A.tables.armor, owned = isW ? p.weapons : p.armors;
-    const ids = [];
-    for (let i = 0; i < (isW ? 8 : 7); i++) if (owned[i] > 0) ids.push(i);
-    const items = ids.map((i) => {
-      const t = table[i], cur = (isW ? p.weapon : p.armor) === i;
-      const stat = isW ? `DMG ${t.maxDamage} HIT ${t.hitBonus}` : `DEF ${t.defense}`;
-      const ok = isW ? weaponAllowed(p.cls, i) : armorAllowed(p.cls, i);
-      return { text: `${t.name} ${stat}${owned[i] > 1 ? ' X' + owned[i] : ''}${cur ? ' (IN USE)' : ''}`, dim: !ok };
-    });
-    menu([[isW ? 'YOUR WEAPONS:' : 'YOUR ARMOR:', 4]], items, (n) => {
-      const i = ids[n];
-      if (!(isW ? weaponAllowed(p.cls, i) : armorAllowed(p.cls, i))) {
-        message([`YOUR CLASS CANNOT USE THAT ${isW ? 'WEAPON' : 'ARMOR'}.`]); return;
-      }
-      if (isW) p.weapon = i; else p.armor = i;
-      ui = null; game.say(`NOW USING ${table[i].name}.`);
-    });
-  }
+
 
   // ---- town locations ----
   const TL = () => A.tables.town;
@@ -609,30 +594,7 @@ export async function boot(canvas, status, filesOverride) {
     pick();
   }
 
-  // ---- drop items (L, 04C1:7756) ----
-  function dropMenu() {
-    const p = game.player;
-    const pick = (kind) => {
-      const table = kind === 'armor' ? A.tables.armor : A.tables.weapons, owned = kind === 'armor' ? p.armors : p.weapons;
-      const ids = [];
-      for (let i = 0; i < (kind === 'armor' ? 7 : 8); i++) if (owned[i] > 0) ids.push(i);
-      menu([[`DROP WHICH ${kind === 'armor' ? 'ARMOR' : 'WEAPON'}?`, 4], [`LOAD: ${loadedWeight(p, A.tables)} POUNDS`, 7]],
-        ids.map((i) => ({ text: `${table[i].name}${owned[i] > 1 ? ' X' + owned[i] : ''}  ${table[i].weight} LB`, dim: i === 0 })), (n) => {
-          const i = ids[n];
-          if (i === 0) return message([kind === 'armor' ? 'YOUR SKIN STAYS ON.' : 'YOU CANNOT DROP YOUR FISTS.'], () => pick(kind));
-          dropItem(p, kind, i); saveNow(); pick(kind);
-        }, { onLeave: dropMenu });
-    };
-    menu([['DROP WHAT?', 4], [`LOAD: ${loadedWeight(p, A.tables)} POUNDS, BODY ${p.weight}`, 7]],
-      [{ text: 'ARMOR' }, { text: 'WEAPON' }, { text: 'COINS' }], (n) => {
-        if (n === 0) return pick('armor');
-        if (n === 1) return pick('weapon');
-        menu([['DROP ALL COINS OF WHICH KIND?', 4], ['JEWEL STONES AND JEWELS WEIGH NOTHING.', 7]],
-          COINS.map((c) => ({ text: `${c.toUpperCase()} (${p.stones[c]})`, dim: !p.stones[c] })), (i) => {
-            dropItem(p, 'coins', i); saveNow(); dropMenu();
-          }, { onLeave: dropMenu });
-      });
-  }
+
 
   // ---- cheats (` key) ----
   const CHEATS = [['god', 'GOD MODE (MONSTERS CANNOT HURT YOU)'], ['ghost', 'WALK THROUGH WALLS AND MONSTERS'],
@@ -647,95 +609,222 @@ export async function boot(canvas, status, filesOverride) {
       });
   }
 
+  // ---- WORLD's message area, as its routines use it ----
+  // 04C1:216B draws eight lines (game.messages with .pane), 236A:0B14 one
+  // string anywhere (.texts); 04C1:1FBD waits for a menu digit, 04C1:1D0B
+  // shows eight lines and waits for one of them.  A command that waits runs
+  // as a flow: keys go to it until it ends.
+  let flow = null, busy = false;
+  const keyWait = () => new Promise((r) => { flow = { resolve: r }; draw(); });
+  const paneShow = (lines, texts = []) => { game.messages = Object.assign([...lines], { pane: true, texts }); };
+  const paneText = (x, y, str, c) => { if (!game.messages?.pane) paneShow([]); game.messages.texts.push([x, y, str, c]); };
+  const cs = (o) => A.exe.cstr(o);
+  /** 04C1:22FF: eight lines, a key, then the area cleared. */
+  async function paneNotice(lines) { paneShow(lines); await keyWait(); paneShow([]); }
+  /** 04C1:1FBD: a digit for lines lo..hi (1 up), or Escape; others are ignored.  The area is cleared after. */
+  async function digitMenu(lo, hi) {
+    for (;;) {
+      const k = await keyWait();
+      if (k === 'Escape') { paneShow([]); return 0x1b; }
+      const c = k.length === 1 ? k.charCodeAt(0) : 0;
+      if (c - 0x30 >= 1 && c - 0x31 <= hi - lo) { paneShow([]); return c; }
+    }
+  }
+  /** 04C1:1D0B: lines (the heading above them stays), then a digit lo..hi or Escape (-1); the area is cleared after. */
+  async function pickLine(lines, lo, hi) {
+    paneShow(lines, game.messages?.pane ? game.messages.texts.filter(([, y]) => y < 0x26) : []);
+    for (;;) {
+      const k = await keyWait();
+      if (k === 'Escape') { paneShow([]); return -1; }
+      const n = k.length === 1 ? k.charCodeAt(0) - 0x30 : -99;
+      if (n >= lo && n <= hi) { paneShow([]); return n; }
+    }
+  }
+  /** Runs a command that waits for keys. */
+  function runFlow(f) {
+    busy = true;
+    Promise.resolve().then(f).catch((err) => console.error(err)).finally(() => { busy = false; flow = null; saveNow(); draw(); });
+  }
+  // 04C1:1C86: "1) " .. "8) ", then each slot's name (", PLUS n" when enchanted) or dashes.
+  function gearLines(isW) {
+    const p = game.player, owned = isW ? p.weapons : p.armors, ench = (isW ? p.wEnchant : p.aEnchant) ?? [];
+    return Array.from({ length: 8 }, (_, i) => cs(0x1ba5 + 4 * i) + ((owned[i] ?? 0) > 0
+      ? cs(A.exe.u16(isW ? 0x1c0 + 7 * i : 0x214 + 5 * i)) + (ench[i] ? cs(0x2a48) + ench[i] : '')
+      : cs(0x2ba3)));
+  }
+  // The class rules of 04C1:B69A (armour) and B80E (weapons).
+  const armorBarred = (cls, i) => (i > 0 && (cls === 1 || cls === 3)) || (i > 1 && (cls === 2 || cls === 5));
+  const weaponBarred = (cls, i) => (i > 0 && (cls === 1 || cls === 2)) || (i > 1 && i !== 4 && (cls === 3 || cls === 5)) || (i === 7 && cls !== 0);
+  const ARMOR_NO = [0x3317, 0x3335, 0x3357, 0x3377, 0x1476, 0x20bd, 0x1476, 0x1476];
+  const WEAPON_NO = [0x339b, 0x33b4, 0x33cf, 0x33e7, 0x3401, 0x1476, 0x20bd, 0x1476];
+  /** A (04C1:B58A) and W (04C1:B6FE): choose what to wear or wield. */
+  function equipMenu(kind) {
+    runFlow(async () => {
+      const p = game.player, isW = kind === 'W', lines = gearLines(isW);
+      paneShow([]); paneText(0, 0, cs(isW ? 0x3380 : 0x32fd), A.exe.u16(0x1303));
+      const i = await pickLine(lines, 1, 8) - 1;
+      const owned = isW ? p.weapons : p.armors;
+      if (!((owned[i] ?? 0) > 0)) return;
+      if ((isW ? weaponBarred : armorBarred)(p.cls, i)) { await paneNotice((isW ? WEAPON_NO : ARMOR_NO).map(cs)); return; }
+      if (isW) p.weapon = i; else p.armor = i;
+    });
+  }
+  /** L (04C1:7756): drop one piece of armour or one weapon, or all of one kind of stone. */
+  function dropMenu() {
+    runFlow(async () => {
+      const p = game.player;
+      paneShow([0x2b5a, 0x2b77, 0x1476, 0x2b87, 0x2b90, 0x2b9a, 0x1476, 0x1476].map(cs));
+      const k = await digitMenu(3, 5);
+      if (k === 0x31 || k === 0x32) {
+        const isW = k === 0x32, owned = isW ? p.weapons : p.armors;
+        const i = await pickLine(gearLines(isW), 1, 8) - 1;
+        if (i === 0) {   // your skin or your fists
+          paneShow([]); paneText(0, 0x28, cs(0x2bac), 4); paneText(0, 0x78, cs(0x20bd), 4);
+          await keyWait(); paneShow([]);
+        } else if (i > 0) {
+          if (owned[i] > 0) owned[i]--;
+          if ((isW ? p.weapon : p.armor) === i && !owned[i]) { if (isW) p.weapon = 0; else p.armor = 0; }
+        }
+      } else if (k === 0x33) {
+        paneShow(A.hints[0x21] ?? []);   // 04C1:240C: H.BIN message 0x21
+        const c = await digitMenu(1, 5);
+        if (c >= 0x31 && c <= 0x35) p.stones[STONES[c - 0x31]] = 0;
+      }
+    });
+  }
+  /** M (04C1:342D): the money, in the message area, until the next command. */
   function moneyView() {
     const p = game.player, s = p.stones;
-    message(['YOUR FINANCIAL STATEMENT:', ...STONES.map((k) => `${k.toUpperCase()} STONES: ${s[k]}`),
-      `JEWELS IN POCKET: ${p.jewels}`, `JEWELS IN BANK: ${p.bank}`]);
-    ui.head[0][1] = 4;
+    const v = [...STONES.map((k) => s[k]), p.jewels, p.bank];
+    paneShow(v.map((n, i) => cs(0x20e6 + 0x12 * i) + Math.trunc(n)));
+    paneText(0, 0, cs(0x20cc), 4);
+  }
+  // ---- C (04C1:EA27 with source 1) and the spells of I (sources 2..4) ----
+  /** 04C1:5938 / 14A8:B7FD: SPELLS.HLP entry n (category * 30 + spell), '~' ends each; the first character is dropped. */
+  function spellHelp(n) {
+    const t = A.spellsHlp ? new TextDecoder('latin1').decode(A.spellsHlp).replace(/\r\n/g, '\n') : '';
+    const e = (t.split('~')[n] ?? '').slice(1);
+    return e.split('\n').slice(0, 8);
+  }
+  const NOTICE = (a, b, c) => [a, b, c, 0x1476, 0x20bd, 0x1476, 0x1476, 0x1476].map((o) => cs(o));
+  let overlay = null;   // drawn over the explore screen while a flow waits
+  async function castFlow(src) {
+    const p = game.player, own = [p.spells, p.scrolls, p.wands, p.papers][src - 1];
+    if (src <= 3 && p.cls === CLASS.FIGHTER) { await paneNotice(NOTICE(0x4064, 0x407b, 0x4093)); return; }
+    paneShow([]); paneText(0, 0, cs([0x40aa, 0x40c4, 0x40df, 0x40f8][src - 1]), 8);
+    const k = await pickLine(Array.from({ length: 8 }, (_, i) => cs(A.exe.u16(0x4583 + 2 * i))), 1, 8);
+    if (k < 0) return;
+    const di = k - 1, cat = di % 4;
+    if (di === 0 && game.floor !== 0) { await paneNotice(NOTICE(0x4112, 0x412e, 0x4148)); return; }
+    if (di === 1 && game.adjacent()) { await paneNotice(NOTICE(0x4160, 0x417c, 0x4195)); return; }
+    if (src < 2 && ((cat === 2 && ![2, 3, 5, 6].includes(p.cls)) || (cat === 3 && ![1, 2, 4, 5].includes(p.cls)))) {
+      await paneNotice([0x41af, 0x41cb, 0x1476, 0x20bd, 0x1476, 0x1476, 0x1476, 0x1476].map(cs)); return;
+    }
+    // EC9B: the top of the screen cleared; a heading, ESCAPE, and ten rows of three.
+    const head = src !== 1 ? 0x41de : di < 4 ? 0x4201 : 0x4236;
+    const name = (i) => (own[cat]?.[i] ? SN()[cat][i] : cs(0x4056));
+    // E94E: "1- A)" and the rest, each name padded to columns 0x1B, 0x35 and 0x4F.
+    const pad = (str, n) => (str.length < n ? str.padEnd(n) : str.slice(0, n));
+    const rows = Array.from({ length: 10 }, (_, r) => {
+      const o = r === 9 ? 0x42ec : 0x426e + 14 * r, a = cs(o), b = cs(o + a.length + 1), c = cs(o + a.length + 5);
+      return pad(pad(pad(a + name(3 * r), 0x1b) + b + name(3 * r + 1), 0x35) + c + name(3 * r + 2), 0x4f);
+    });
+    const ROW_Y = [0x28, 0x4f, 0x76, 0x9d, 0xc4, 0xea, 0x114, 0x13b, 0x162, 0x188];
+    overlay = () => {
+      video.fill(0, 0, W, SY(0x1ac), 0);
+      D(0, 0, cs(head), 4);
+      sf.fit(video, 0x5be, 0, 0x63f, 0, cs(0x4267), 3);
+      rows.forEach((str, r) => sf.fit(video, 0, ROW_Y[r], 0x640, 0, str, 8));
+    };
+    let idx;
+    for (;;) {
+      const key = await keyWait();
+      if (key === 'Escape') { overlay = null; paneShow([]); return; }
+      let n = key.length === 1 ? key.toUpperCase().charCodeAt(0) : -1;
+      if (n >= 0x31 && n <= 0x34) n += 0x2a;
+      n -= 0x41;
+      if (n >= 0 && n <= 29 && own[cat]?.[n]) { idx = n; break; }
+    }
+    overlay = null; paneShow([]);
+    if (src === 1 && di < 4 && Math.trunc(idx / 3) + 1 > p.sp && !game.cheats.freeSpells) { await paneNotice(NOTICE(0x42fa, 0x4311, 0x4329)); return; }
+    if (di >= 4) {   // help: the description until a key
+      paneShow(spellHelp(cat * 30 + idx));
+      await keyWait(); paneShow([]); return;
+    }
+    doCast(cat, idx, [SOURCE.BOOK, SOURCE.SCROLL, SOURCE.WAND, SOURCE.PAPER][src - 1]);
+  }
+  function castMenu() { runFlow(() => castFlow(1)); }
+  /** I (04C1:BC03): which kind of magic to use. */
+  function itemMenu() {
+    runFlow(async () => {
+      const p = game.player;
+      paneShow([0x34bb, 0x1476, 0x34cf, 0x34d9, 0x34e1, 0x34ea, 0x3500, 0x1476].map(cs));
+      paneText(0, 0, cs(0x34ab), A.exe.u16(0x1303));
+      const k = await digitMenu(2, 6) - 0x30;
+      if (k >= 1 && k <= 3) await castFlow(k + 1);
+      else if (k === 4) {
+        // 14A8:9AC0: the pills, by the menu's own order.
+        paneShow([0x5233, 0x524d, 0x525b, 0x526a, 0x5279, 0x5285, 0x5292, 0x52a0].map(cs));
+        const c = await digitMenu(1, 6) - 0x31;
+        if (c < 0 || c > 5) return;
+        const colour = ['GREEN', 'ORANGE', 'YELLOW', 'RED', 'BLUE', 'WHITE'][c];
+        if (!game.takePill(colour)) { await paneNotice([0x51e6, 0x5203, 0x5221, 0x45cd, 0x4a75, 0x45cd, 0x45cd, 0x45cd].map(cs)); return; }   // 14A8:9A93
+        const said = { GREEN: [0x52bd, 0x52d8, 0x52ef, 0x530b, 0x45cd, 0x4a75, 0x45cd, 0x45cd],
+          ORANGE: [0x5315, 0x5333, 0x534c, 0x45cd, 0x4a75, 0x45cd, 0x45cd, 0x45cd], YELLOW: [0x5362, 0x537c, 0x534c, 0x45cd, 0x4a75, 0x45cd, 0x45cd, 0x45cd],
+          RED: [0x5399, 0x53b4, 0x53d2, 0x45cd, 0x4a75, 0x45cd, 0x45cd, 0x45cd], BLUE: [0x53ec, 0x5408, 0x53d2, 0x45cd, 0x4a75, 0x45cd, 0x45cd, 0x45cd],
+          WHITE: [0x5425, 0x52d8, 0x543d, 0x5458, 0x45cd, 0x4a75, 0x45cd, 0x45cd] }[colour];
+        await paneNotice(said.map(cs));
+      } else if (k === 5) {
+        busy = false; otherItems();   // still this engine's own menu
+      }
+    });
+  }
+  // ---- P (14A8:A047) ----
+  let page = null;   // a full screen of its own: { draw }
+  const pageWait = (drawFn) => new Promise((r) => { page = { draw: drawFn }; flow = { resolve: r }; screen = 'page'; draw(); });
+  function pockets() {
+    runFlow(async () => {
+      const p = game.player;
+      paneShow([0x54ba, 0x54d4, 0x54e2, 0x54ed, 0x54f6, 0x5500, 0x45cd, 0x5515].map(cs));
+      const n = await digitMenu(1, 5) - 0x30;
+      if (n >= 1 && n <= 4) {
+        // 14A8:9CFB: two pages, two kinds each; what you hold by name, by level.
+        const own = [p.spells, p.scrolls, p.wands, p.papers][n - 1];
+        for (const [c0, h0, h1] of [[0, 0x546c, 0x547d], [2, 0x5490, 0x54a5]]) {
+          await pageWait(() => {
+            video.clear(0);
+            D(0, 0, cs(0x5466), 4); D(0xb4, 0, cs(h0), 4); D(0x384, 0, cs(h1), 4);
+            for (let i = 0; i < 30; i++) {
+              const y = 0x3c + i * 0x26, c = Math.trunc(i / 3) % 3 + 6;
+              D(0x1e, y, String(Math.trunc(i / 3) + 1), c);
+              if (own[c0]?.[i]) D(0xb4, y, SN()[c0][i], c);
+              if (own[c0 + 1]?.[i]) D(0x384, y, SN()[c0 + 1][i], c);
+            }
+          });
+        }
+      } else if (n === 5) {
+        // 14A8:A100: the right of the screen, a line every 0x28 from x 0x2D3 in colour 4.
+        const it = p.items, pl = p.pills;
+        const rows = [[0x5531], null, [0x5544], [0x5562, it.grenade], [0x557a, it.teleportStone], [0x5597, it.seeingStone],
+          [0x55ad, it.slosher], [0x55c1, it.healPotion], null, [0x55d8], [0x55f6, pl[1]], [0x5607, pl[0]], [0x5619, pl[5]],
+          [0x562b, pl[3]], [0x563a, pl[2]], [0x564b, pl[4]], null, [0x565d], [0x567d, it.regenRing], [0x5699, p.ringProt],
+          [0x56b7, p.antimagic], [0x56d2, p.bodyArmor], [0x56e9, p.gauntlet], null, [0x4a75]];
+        await pageWait(() => {
+          drawExplore();
+          video.fill(Math.trunc(0x2ce * (W - 1) / 0x63f), 0, W, H, 0);
+          rows.forEach((r, i) => { if (r) D(0x2d3, i * 0x28, cs(r[0]) + (r.length > 1 ? Math.trunc(r[1] ?? 0) : ''), 4); });
+        });
+      }
+      page = null; screen = 'explore';
+    });
   }
 
-  // P (14A8:A047): WORLD asks which part of your pockets to show and then
-  // lists it in full; the summary page is this build's own.
-  function pocketsSummary() {
-    const p = game.player, lines = ['YOUR POCKETS:'];
-    for (const [k, name] of Object.entries(ITEM_NAMES)) if (p.items[k]) lines.push(`${name}${p.items[k] > 1 ? ' X' + p.items[k] : ''}`);
-    p.pills.forEach((n, i) => { if (n) lines.push(`${PILLS[i]} PILL${n > 1 ? 'S X' + n : ''}`); });
-    const count = (g) => g.reduce((a, r) => a + r.filter(Boolean).length, 0);
-    const sc = count(p.scrolls), wa = count(p.wands), pa = count(p.papers);
-    if (sc || wa || pa) lines.push(`SCROLLS ${sc}  WANDS ${wa}  PAPERS ${pa}`);
-    const keys = p.keys.map((v, i) => (v ? i * 10 : 0)).filter(Boolean);
-    if (keys.length) lines.push(`KEYS: ${keys.join(' ')}`);
-    if (lines.length === 1) lines.push('NOTHING YET.');
-    message(lines.slice(0, 10), pockets);
-  }
-  // Every spell of one kind of item, category by category; owned ones bright.
-  function pocketSpells(kind, rows, fmt) {
-    const cats = [0, 1, 2, 3].filter((c) => rows[c].slice(0, 30).some(Boolean));
-    if (!cats.length) return message([`YOU HAVE NO ${kind}.`], pockets);
-    const page = (k) => {
-      const c = cats[k];
-      ui = {
-        kind: 'grid', view: true,
-        title: `${kind}: ${CAT_NAMES[c]} SPELLS`,
-        entries: Array.from({ length: 30 }, (_, i) => ({
-          text: `${SN()[c][i]}${rows[c][i] ? fmt(rows[c][i]) : ''}`, ok: !!rows[c][i], color: LEVEL_COLORS[Math.trunc(i / 3)] })),
-        foot: k + 1 < cats.length ? 'ANY KEY FOR THE NEXT KIND, ESC RETURNS' : 'ANY KEY RETURNS',
-        onNext: () => (k + 1 < cats.length ? page(k + 1) : pockets()), onLeave: pockets,
-      };
-    };
-    page(0);
-  }
-  function pocketMagic() {
-    const p = game.player, it = p.items, lines = ['MAGIC ITEMS:'];
-    const add = (n, text) => { if (n) lines.push(text); };
-    add(it.grenade, `HOLY HAND GRENADES: ${it.grenade}`);
-    add(it.teleportStone, `STONES OF TELEPORTATION: ${it.teleportStone}`);
-    add(it.seeingStone, `STONES OF SEEING: ${it.seeingStone}`);
-    add(it.slosher, `FLOOR SLOSHERS: ${it.slosher}`);
-    add(it.healPotion, `HEALING POTIONS: ${it.healPotion}`);
-    const pills = p.pills.map((n, i) => (n ? `${PILLS[i]} ${n}` : '')).filter(Boolean);
-    if (pills.length) { lines.push('PILLS:'); for (let i = 0; i < pills.length; i += 3) lines.push('  ' + pills.slice(i, i + 3).join('  ')); }
-    if (lines.length === 1) lines.push('NONE.');
-    lines.push("USE THEM WITH 'I'.");
-    message(lines.slice(0, 11), pockets);
-  }
-  function pocketWorn() {
-    const p = game.player, lines = ['ALWAYS IN USE:'];
-    const add = (n, text) => { if (n) lines.push(text); };
-    add(p.items.regenRing, `RINGS OF REGENERATION: ${p.items.regenRing}`);
-    add(p.ringProt, `RING OF PROTECTION, PLUS ${p.ringProt}`);
-    add(p.antimagic, `ANTI-MAGIC RING, PLUS ${p.antimagic}`);
-    add(p.bodyArmor, `BODY ARMOR, LEVEL ${p.bodyArmor}`);
-    add(p.gauntlet, `GAUNTLET, PLUS ${p.gauntlet}`);
-    if (lines.length === 1) lines.push('NOTHING.');
-    const keys = p.keys.map((v, i) => (v ? i * 10 : 0)).filter(Boolean);
-    lines.push(keys.length ? 'TRAP DOOR KEYS FOR FLOORS:' : 'NO TRAP DOOR KEYS.');
-    for (let i = 0; i < keys.length; i += 8) lines.push('  ' + keys.slice(i, i + 8).join(' '));
-    message(lines.slice(0, 11), pockets);
-  }
-  function pockets() {
-    const p = game.player;
-    const known = (g) => g.reduce((a, r) => a + r.slice(0, 30).filter(Boolean).length, 0);
-    const worn = [p.items.regenRing, p.ringProt, p.antimagic, p.bodyArmor, p.gauntlet].filter(Boolean).length;
-    const magic = Object.values(p.items).reduce((a, n) => a + n, 0) - p.items.regenRing + p.pills.reduce((a, n) => a + n, 0);
-    const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
-    menu([['YOUR POCKETS: WHICH DO YOU WANT TO SEE?', 4]], [
-      { text: 'SUMMARY' },
-      { text: `SPELLBOOKS (${n(known(p.spells), 'SPELL', 'SPELLS')})`, dim: !known(p.spells) },
-      { text: `SCROLLS (${n(known(p.scrolls), 'KIND', 'KINDS')})`, dim: !known(p.scrolls) },
-      { text: `WANDS (${n(known(p.wands), 'KIND', 'KINDS')})`, dim: !known(p.wands) },
-      { text: `PAPERS (${n(known(p.papers), 'KIND', 'KINDS')})`, dim: !known(p.papers) },
-      { text: `MAGIC ITEMS AND PILLS (${magic})`, dim: !magic },
-      { text: `RINGS, ARMOR AND KEYS (${worn + p.keys.filter(Boolean).length})` },
-    ], (k) => [
-      pocketsSummary,
-      () => pocketSpells('SPELLBOOKS', p.spells, () => ''),
-      () => pocketSpells('SCROLLS', p.scrolls, (v) => (v > 1 ? ` X${v}` : '')),
-      () => pocketSpells('WANDS', p.wands, (v) => ` (${v})`),
-      () => pocketSpells('PAPERS', p.papers, (v) => (v > 1 ? ` X${v}` : '')),
-      pocketMagic, pocketWorn,
-    ][k]());
-  }
+
+
+
+
+
+
 
   // ---- magic ----
   const SN = () => A.spellNames;
@@ -778,48 +867,18 @@ export async function boot(canvas, status, filesOverride) {
     }
     afterAction(r.lines);
   }
-  function castMenu() {
+
+
+  function otherItems() {
     const p = game.player;
-    menu([['WHICH KIND OF SPELL?', 8], [`SPELL POINTS: ${Math.floor(p.sp)} OF ${Math.floor(p.spMax)}`, 7]],
-      CAT_NAMES.map((n, c) => ({ text: `${n} SPELLS`, dim: !canReadBook(p.cls, c) && !game.cheats.freeSpells })), (c) => {
-        if (!canReadBook(p.cls, c) && !game.cheats.freeSpells) return message(['YOUR CLASS CANNOT READ', 'THAT KIND OF SPELLBOOK.']);
-        spellGrid(`${CAT_NAMES[c]} SPELLS  -  SP ${Math.floor(p.sp)} OF ${Math.floor(p.spMax)}  -  COST IS LEVEL`, c, bookEntry(c), (i) => {
-          if (!game.canUse(c, i, SOURCE.BOOK)) return message(['YOU DO NOT KNOW THAT SPELL.']);
-          doCast(c, i, SOURCE.BOOK);
-        });
-      });
-  }
-  function itemSpellMenu(source) {
-    const p = game.player, name = ['', 'SCROLL', 'WAND', 'PAPER'][source];
-    if (p.cls === CLASS.FIGHTER && source !== SOURCE.PAPER) return message(['FIGHTERS CAN ONLY USE', 'MAGIC PAPER.']);
-    const inv = source === SOURCE.SCROLL ? p.scrolls : source === SOURCE.WAND ? p.wands : p.papers;
-    menu([[`WHICH KIND OF ${name}?`, 8]], CAT_NAMES.map((n, c) => ({ text: `${n} (${inv[c].reduce((a, b) => a + b, 0)})` })), (c) => {
-      spellGrid(`${CAT_NAMES[c]} ${name}S`, c,
-        (i) => ({ text: `${SN()[c][i]}${inv[c][i] ? ' X' + inv[c][i] : ''}`, ok: inv[c][i] > 0 || game.cheats.freeItems, color: LEVEL_COLORS[Math.trunc(i / 3)] }),
-        (i) => { if (!inv[c][i] && !game.cheats.freeItems) return message([`YOU HAVE NO SUCH ${name}.`]); doCast(c, i, source); });
+    const keys = ['slosher', 'healPotion', 'seeingStone', 'teleportStone', 'grenade'];
+    menu([['USE WHICH ITEM?', 8]], keys.map((k) => ({ text: `${ITEM_NAMES[k]} (${p.items[k]})`, dim: !p.items[k] })), (i) => {
+      const r = game.useItem(keys[i]);
+      if (!r) return message(['YOU DO NOT HAVE ONE.']);
+      ui = null; afterAction(r);
     });
   }
-  function itemMenu() {
-    menu([['USE WHICH TYPE OF ITEM?', 8]], [{ text: 'SCROLL' }, { text: 'WAND' }, { text: 'PAPER' }, { text: 'PILL' }, { text: 'OTHER' }], (n) => {
-      if (n < 3) return itemSpellMenu(n + 1);
-      const p = game.player;
-      if (n === 3) {
-        return menu([['TAKE WHICH PILL?', 8]], PILLS.map((c, i) => ({ text: `${c} PILL (${p.pills[i]})`, dim: !p.pills[i] })), (i) => {
-          const r = game.takePill(PILLS[i]);
-          if (!r) return message(['YOU HAVE NO PILL OF THAT COLOR.']);
-          const NAMES = { str: 'STRENGTH', int: 'INTELLIGENCE', wis: 'WISDOM', con: 'CONSTITUTION', agi: 'DEXTERITY', luck: 'LUCK' };
-          ui = null; afterAction([`YOUR ${NAMES[r[0]]} RISES BY 4`, `AND YOUR ${NAMES[r[1]]} FALLS BY 2.`]);
-        });
-      }
-      const keys = ['slosher', 'healPotion', 'seeingStone', 'teleportStone', 'grenade'];
-      menu([['USE WHICH ITEM?', 8]], keys.map((k) => ({ text: `${ITEM_NAMES[k]} (${p.items[k]})`, dim: !p.items[k] })), (i) => {
-        const key = keys[i];
-        const r = game.useItem(key);
-        if (!r) return message(['YOU DO NOT HAVE ONE.']);
-        ui = null; afterAction(r);
-      });
-    });
-  }
+
 
   function onDeath() {
     if (game.raiseDead()) {
@@ -906,7 +965,10 @@ export async function boot(canvas, status, filesOverride) {
       case 'map': screen = 'explore'; break;
       case 'stats': screen = 'explore'; break;
       case 'dead': screen = 'slots'; game = null; slot = -1; break;
+      case 'page':
       case 'explore':
+        if (flow) { const f = flow; flow = null; f.resolve(k); break; }   // a command waiting for a key
+        if (busy || screen === 'page') break;
         if (ui) { uiKey(k); break; }
         game.hint = -1;   // a hint stays up until the next command
         game.effectsPage = 0;
@@ -921,7 +983,7 @@ export async function boot(canvas, status, filesOverride) {
           const r = game.trapDoor();
           if (r === 'used') { game.say('THE TRAP DOOR DROPS YOU!', `YOU LAND ON FLOOR ${game.floor}.`); saveNow(); }
           else if (r === 'locked') game.messages = game.trapLines(game.trapHere());
-          else game.messages = paneLines([0x32b7, 0x32cc, 0x1476, 0x32e8, 0x1476, 0x1476, 0x1476, 0x1476].map((o) => A.exe.cstr(o)));   // 04C1:B51F
+          else runFlow(() => paneNotice([0x32b7, 0x32cc, 0x1476, 0x32e8, 0x1476, 0x1476, 0x1476, 0x1476].map(cs)));   // 04C1:B51F
         }
         else if (k === 'T' || k === ' ') game.wait();   // 04C1:BD6C
         else if (k === 'O') game.sound = game.sound ? 0 : 1;   // 04C1:B3C2: DS:119F, and the panel says so

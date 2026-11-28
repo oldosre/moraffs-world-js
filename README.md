@@ -36,7 +36,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.19 — the original's command panel and keys)
+## Status (v0.20 — the original's command screens)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -271,8 +271,24 @@ saving with `S` are silent, as in the original, and `K` where there is no
 trap door shows the original's words. Lines the original puts in the
 message area are drawn as it draws them (04C1:216B).
 
-Still to come from the comparison: the original's own screens for `C`, `A`,
-`W`, `L`, `P` and `M`; the help menu (`F1`/`H`); `Z`'s zoom choices; the
+v0.20 replaces this engine's own menus with WORLD's screens, their words
+read from WORLD.EXE and drawn where WORLD draws them, checked against DOSBox:
+`M` (04C1:342D) writes the money into the message area; `A` and `W`
+(04C1:B58A, B6FE) list all eight slots and refuse what your class may not
+use; `L` (04C1:7756) drops one piece of armour or one weapon, or all of one
+kind of stone (H.BIN's page 0x21); `P` (14A8:A047) shows your spells by
+level on two full pages per kind, or the magic items, pills and rings down
+the right of the screen; `C` (04C1:EA27) asks the kind of spell, then lists
+all thirty by letter across the top of the screen, unfound ones as such,
+with the original's refusals (fighters, one-month spells outside town,
+preparation in battle, classes, spell points); its help choices show the
+spell's page from SPELLS.HLP (copy it into your game folder); `I`
+(04C1:BC03) leads to the same lists for scrolls, wands and papers, and to
+the pill menu (14A8:9AC0). Messages that end with "hit any key" wait for one
+and then clear, as 04C1:22FF does; menus ignore keys that are not choices.
+
+Still to come from the comparison: `I`'s "other" items (14A8:E221); what a
+spell says when cast; the help menu (`F1`/`H`); `Z`'s zoom choices; the
 original's three `B` settings; digging with `D`; the dig and ladder hints
 under the views and the front view's coloured border; the tip after your
 first move; then fights, the speaker, the mouse and the palette.
