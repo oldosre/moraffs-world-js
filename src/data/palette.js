@@ -68,8 +68,13 @@ export function buildPalette(floor = 0, bg = [0, 0, 0]) {
   return out;
 }
 
-/** Entries 64..255 rotate one place per step (236A:2E29), about 35 steps a second. */
-export const CYCLE_HZ = 35;
+/**
+ * Entries 64..255 rotate one place per step (236A:2E29).  WORLD steps once
+ * per pass of its input loop (236A:2EF7), each pass waiting on the vertical
+ * retrace; DOSBox captures 0.3, 0.8 and 1.9 seconds apart show 27 to 28
+ * steps a second.
+ */
+export const CYCLE_HZ = 28;
 export function cyclePalette(base, steps, out = new Uint8Array(768)) {
   out.set(base.subarray(0, 192));
   const n = 192, k = ((steps % n) + n) % n;

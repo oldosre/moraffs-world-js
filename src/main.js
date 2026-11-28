@@ -18,10 +18,10 @@ import { RECORD_SIZE } from './engine/vanilla.js';
 import { upgradeCharacter } from './engine/equipment.js';
 import { weaponAllowed, armorAllowed } from './engine/equipment.js';
 import * as Town from './engine/town.js';
-import { takeStones, STONES, PILLS, ITEM_NAMES, SPELL_FAMILY, monsterXp } from './engine/loot.js';
+import { STONES, ITEM_NAMES, monsterXp } from './engine/loot.js';
 import { CAT, SOURCE, CAT_NAMES, CREATE, available, canReadBook, PILL_EFFECT } from './engine/spells.js';
 import { CLASS, experienceForLevel } from './engine/character.js';
-import { enhanceWeapon } from './engine/quest.js';
+import { treasure } from './engine/treasure.js';
 import { loadedWeight, tooHeavyForStones, dropItem, COINS } from './engine/weight.js';
 import { Wilderness, overview, stepFor, boatPrice, arrival } from './engine/wilderness.js';
 import { drawRelief, wildPalette, markerAt } from './engine/wildrender.js';
@@ -126,7 +126,7 @@ export async function boot(canvas, status, filesOverride) {
   const L = A.roll.lines;
   let screen = 'slots', game = null, cr = null, slot = -1, erasing = false, notice = '';
   const store = new SaveStore();
-  const ctx = () => ({ rng, bestiary: A.bestiary, tables: A.tables });
+  const ctx = () => ({ rng, bestiary: A.bestiary, tables: A.tables, cs: (o) => A.exe.cstr(o) });
   function saveNow() {
     if (!game || slot < 0) return false;
     try { store.write(slot, serialize(game)); return true; }
@@ -158,13 +158,13 @@ export async function boot(canvas, status, filesOverride) {
   // An engaged monster is labelled in its view: level at the top left, hit
   // points on a grey bar, experience value along the bottom.
   function monsterLabel() {
-    const a = game.adjacent?.();
+    const a = game.corpse ?? game.adjacent?.();
     if (!a) return;
     const [X1, Y1, X2, Y2] = designRect(game.viewMode, a.dir), w = X2 - X1;
     const hx = X1 + Math.trunc(w * 0.51);
     D(X1 + 2, Y1 + 6, (a.m.level < 10 ? 'LEVEL:' : 'LEV:') + a.m.level, 15, 0, hx);
     video.fill(SX(hx), SY(Y1 + 4), SX(X2 - 39) - SX(hx), SY(Y1 + 44) - SY(Y1 + 4), 14);
-    D(hx, Y1 + 4, 'HP:' + Math.max(0, a.m.hp), 15, 0, X2 - 39);
+    D(hx, Y1 + 4, 'HP:' + a.m.hp, 15, 0, X2 - 39);
     // 04C1:89DB: the label shortens on deeper floors; the value is printed "%-20.0f".
     const xv = monsterXp(a.m, A.bestiary.types[a.m.type]);
     const f = game.floor, pre = f > 80 ? '' : f > 40 ? 'EX:' : f > 10 ? 'EXP: ' : 'EXP. VALUE: ';
@@ -187,21 +187,15 @@ export async function boot(canvas, status, filesOverride) {
     if (ui) { /* pane drawn last */ }
     PANEL_TEXT.forEach((o, i) => sf.fit(video, 0x48c, LEGEND_Y[i], 0x63f, 0, A.exe.cstr(Array.isArray(o) ? o[game.sound ? 1 : 0] : o), 8));
     PANEL_KEYS.forEach((o, i) => sf.fit(video, 0x48c, LEGEND_Y[i], 0x63f, 0, A.exe.cstr(o), 4));
-    // 04C1:A08F: while you face a monster, say which view it is in and what it is.
-    const foe = game.cheats?.ghost ? null : game.adjacent();
-    if (foe) {
-      const T = A.statsText;
-      game.note = [T.fighting, T.inView[foe.dir] + T.view, T.mtype + A.bestiary.types[foe.m.type].name];
-    } else game.note = null;
     // Hints, and the lines 04C1:22FF / 22D7 put in the message area, are drawn by 04C1:216B.
-    const m = game.messages, hint = game.hint >= 0 ? A.hints[game.hint] : m?.pane && (m.some(Boolean) || m.texts?.length) ? m : null;
+    const m = game.messages, hint = game.hint >= 0 ? A.hints[game.hint] : !game.effectsPage && m?.pane && (m.some(Boolean) || m.texts?.length) ? m : null;
     if (hint) {
       // 04C1:216B: eight orange lines from y 0x28, long ones fitted to 0x29E.
       hint.forEach((line, i) => {
         if (line.length > 26) sf.fit(video, 0, 0x28 + i * 0x32, 0x29e, 0, line, 5);
         else D(0, 0x28 + i * 0x32, line, 5);
       });
-      for (const [x, y, str, c] of hint.texts ?? []) D(x, y, str, c);   // 236A:0B14
+      for (const [x, y, str, c, fit] of hint.texts ?? []) fit ? sf.fit(video, x, y, fit, 0, str, c) : D(x, y, str, c);   // 236A:0B14, 4147
     } else if (game.effectsPage) {
       // 04C1:7421: each active effect on its own fixed row (colour, y).
       const p = game.player, e = p.eff ?? {}, L = A.statsText.effects, a = game.target;
@@ -217,13 +211,8 @@ export async function boot(canvas, status, filesOverride) {
         [e.rFire > 0, L.rFire, 6, 0x17c],
       ];
       for (const [on, text, c, y] of rows) if (on) D(0, y, text, c);
-    } else if (game.note) {
-      // 04C1:A08F: three white lines from y 0x28; the type line is fitted to 0x2D0.
-      D(0, 0x28, game.note[0], 15); D(0, 0x50, game.note[1], 15);
-      sf.fit(video, 0, 0x78, 0x2d0, 0, game.note[2], 15);
-      game.messages.slice(0, 6).forEach((line, i) => D(0, 0xa0 + i * 40, line, 15, 0, 0x2d0));
     } else game.messages.forEach((line, i) => D(0, i * 40, line, 15, 0, 0x2d0));
-    const p = game.player;
+    const p = game.shown ?? game.player;   // during the treasure the panel is not redrawn
     const xp = Math.trunc(p.xp ?? p.exp ?? 0);
     if (p.level > 40) { D(0, 0x41a, `L:${p.level}`, 6); D(0x96, 0x41a, `X:${xp}`, 6); }
     else { D(0, 0x41a, `LEVEL: ${p.level}`, 6); D(0x118, 0x41a, `EXP: ${xp}`, 6); }
@@ -553,57 +542,6 @@ export async function boot(canvas, status, filesOverride) {
   }
   const LOCATIONS = [null, shop, temple, bank, inn, exitTop];
 
-  // ---- treasure after a kill ----
-  function showLoot(events, done) {
-    const p = game.player;
-    const next = () => { if (events.length) showLoot(events, done); else { saveNow(); done?.(); } };
-    const ev = events.shift();
-    if (!ev) return next();
-    switch (ev.type) {
-      case 'kill': return message(['YOU KILLED IT!', `YOU GAIN ${Math.round(ev.xp)} EXPERIENCE POINTS.`], next);
-      case 'pill': return message([`YOU FOUND A${ev.color === 'ORANGE' ? 'N' : ''} ${ev.color} PILL.`, 'PILLS CAN BE TAKEN ONCE', 'ITEM USE ARRIVES.'], next);
-      case 'key': return message(['YOU FOUND A KEY!', `IT IS LABELED ${ev.label}.`, `IT OPENS TRAP DOORS MARKED ${ev.label}.`], next);
-      case 'armor': return menu([[`YOU FIND ${ev.name} ARMOR.`, 14]], [{ text: 'TAKE IT' }, { text: 'LEAVE IT' }], (n) => {
-        if (n === 0) { p.armors[ev.armor] = Math.min(255, p.armors[ev.armor] + 1); }
-        ui = null; next();
-      }, { onLeave: next, foot: 'CHOOSE 1 OR 2' });
-      case 'stones': if (tooHeavyForStones(p, A.tables)) return message([`YOU FIND STONES WORTH ${ev.value} JP,`, 'BUT YOU ARE CARRYING TOO MUCH', 'TO PICK THEM UP.'], next);
-        return menu([[`YOU FIND STONES WORTH ${ev.value} JP.`, 14], [`ABOUT ${ev.weight} POUNDS, MOSTLY ${ev.mostly}.`, 7]],
-        [{ text: 'TAKE ALL' }, { text: 'IVORY AND BETTER' }, { text: 'GOLD AND BETTER' }, { text: 'PLATINUM AND JEWEL' }, { text: 'JEWEL ONLY' }, { text: 'LEAVE THEM' }],
-        (n) => { takeStones(p, ev.pile, [0, 2, 3, 4, 5, 6][n]); ui = null; next(); }, { onLeave: next });
-      case 'cup': return message(['YOU FOUND A CUP OF HEALTH.', `YOU DRINK IT AND GAIN ${ev.gain} HP.`], next);
-      case 'orb': return message(['YOU FOUND AN ORB OF THOUGHT.', 'YOU GAIN A SPELL POINT.'], next);
-      case 'item': return message(ev.nothing ? ['YOU FIND...', 'NOTHING!'] : ev.duplicate ? ['YOU FIND...', `ANOTHER ${ev.name}.`, 'ONE IS ENOUGH; YOU LEAVE IT.'] : ['YOU FIND...', `A ${ev.name}!`, "HIT 'P' TO SEE YOUR POCKETS."], next);
-      case 'book': return message(['YOU FIND...', `A BOOK OF ${ev.stat}!`, `YOUR ${ev.stat} RISES BY ONE.`], next);
-      case 'spellItem': return message([`YOU FOUND A ${ev.kind}!`, `${SPELL_FAMILY[ev.family]} SPELL ${ev.spell + 1}, LEVEL ${Math.trunc(ev.spell / 3) + 1}${ev.charges ? `, ${ev.charges} CHARGES` : ''}.`, 'ADDED TO YOUR POCKETS.'], next);
-      case 'quest': return questPrize(ev, next);
-      default: return next();
-    }
-  }
-
-  // ---- quest dragon prizes (14A8:DBF3..DF62) ----
-  function questPrize(ev, next) {
-    const p = game.player, pr = ev.prize;
-    const onward = ev.next ? [`NOW SEEK THE ${ev.next}`, `ON FLOOR ${[4, 8, 12, 16, 125, 150, 175, 200][ev.step + 1]}.`] : [];
-    if (pr.field) return message([`YOU WIN THE PLUS ${pr.value} ${pr.name}!`,
-      pr.field === 'bodyArmor' ? 'MONSTERS WILL FIND YOU HARDER TO HIT.' : pr.field === 'gauntlet' ? 'YOUR BLOWS LAND MORE OFTEN.' : 'YOU DODGE ATTACKS MORE EASILY.',
-      ...onward], next);
-    const pick = () => {
-      const ids = [];
-      for (let i = 0; i < 8; i++) if (p.weapons[i] > 0) ids.push(i);
-      menu([[`AN ORB OF WEAPON POWER: PLUS ${pr.orb}.`, 4], ['WHICH WEAPON SHALL IT ENHANCE?', 7]],
-        ids.map((i) => ({ text: `${A.tables.weapons[i].name}${p.wEnchant[i] ? ' PLUS ' + p.wEnchant[i] : ''}` })), (n) => {
-          enhanceWeapon(p, ids[n], pr.orb);
-          message([`YOUR ${A.tables.weapons[ids[n]].name} IS NOW PLUS ${pr.orb}.`, ...onward], next);
-        }, { onLeave: pick, foot: 'CHOOSE A WEAPON' });
-    };
-    if (pr.final) return message(['THE DRAGON KING FALLS AND SHRINKS', 'INTO A RAT THAT SCURRIES AWAY.',
-      'YOU HAVE BEATEN THE MIGHTIEST', "MONSTER IN MORAFF'S WORLD!"], pick);
-    pick();
-  }
-
-
-
   // ---- cheats (` key) ----
   const CHEATS = [['god', 'GOD MODE (MONSTERS CANNOT HURT YOU)'], ['ghost', 'WALK THROUGH WALLS AND MONSTERS'],
     ['float', 'FLOAT OVER HIDDEN PITS'], ['freeItems', 'USE MAGIC ITEMS WITHOUT HAVING THEM'],
@@ -651,7 +589,77 @@ export async function boot(canvas, status, filesOverride) {
   /** Runs a command that waits for keys. */
   function runFlow(f) {
     busy = true;
-    Promise.resolve().then(f).catch((err) => console.error(err)).finally(() => { busy = false; flow = null; saveNow(); draw(); });
+    Promise.resolve().then(f).then(drainOps).catch((err) => console.error(err)).finally(() => { busy = false; flow = null; if (!ui) settle(); saveNow(); draw(); });
+  }
+  // ---- the PC speaker: sound(f) / delay(ms) / nosound(), as a square wave ----
+  const speaker = {
+    ac: null,
+    async play(seq) {
+      try {
+        this.ac ??= new (window.AudioContext || window.webkitAudioContext)();
+        const ac = this.ac, osc = ac.createOscillator(), g = ac.createGain();
+        osc.type = 'square'; g.gain.value = 0.06; osc.connect(g); g.connect(ac.destination);
+        let t = ac.currentTime, total = 0;
+        for (const [f, ms] of seq) { osc.frequency.setValueAtTime(f, t); t += ms / 1000; total += ms; }
+        osc.start(); osc.stop(t);
+        await pause(total);
+      } catch { /* no audio here */ }
+    },
+  };
+  // ---- the display steps the engine leaves in game.ops (combat.js opsWriter) ----
+  /** 236A:2020 with colour 0 over the message area: what lay in rows y1..y2 goes. */
+  function areaClear(y1, y2) {
+    if (!game.messages?.pane) { paneShow([]); return; }
+    const m = game.messages;
+    m.forEach((l, i) => { const y = 0x28 + i * 0x32; if (y >= y1 - 2 && y < y2) m[i] = ''; });
+    m.texts = m.texts.filter(([, y]) => !(y >= y1 - 2 && y < y2));
+  }
+  const pause = (ms) => new Promise((r) => { draw(); setTimeout(r, ms); });
+  async function playOps(ops) {
+    for (const o of ops) {
+      if (!game) return;
+      if (o.t === 'clear') areaClear(o.y1, o.y2);
+      else if (o.t === 'text') paneText(o.x, o.y, o.s, o.c);
+      else if (o.t === 'delay') await pause(o.ms);
+      else if (o.t === 'tone') await speaker.play(o.seq);
+      else if (o.t === 'key') await keyWait();
+      else if (o.t === 'notice') { paneShow(o.lines); await keyWait(); areaClear(0, 0x1ac); }   // 04C1:22D7, 236A:3452, then the area cleared
+    }
+  }
+  /** The page side of treasure.js (14A8:D51C). */
+  const treasureIo = {
+    cs, u16: (o) => A.exe.u16(o),
+    notice: (lines) => paneNotice(lines),
+    show: (lines) => paneShow(lines),
+    key: () => keyWait(),
+    digit: (lo, hi) => digitMenu(lo, hi),
+    async letter(valid) {
+      for (;;) {
+        const k = await keyWait();
+        if (k === 'Escape') return k;
+        const u = k.length === 1 ? k.toUpperCase() : '';
+        if (u && valid.includes(u)) return u;
+      }
+    },
+    text: (x, y, str, c) => paneText(x, y, str, c),
+    clear: (y1, y2) => areaClear(y1, y2),
+    delay: (ms) => pause(ms),
+    help: (n) => { const L = spellHelp(n); while (L.length < 8) L.push(''); return L; },
+    money: () => moneyView(),
+  };
+  async function drainOps() { while (game?.ops.length) await playOps(game.ops.splice(0)); }
+  /** After a command and its display: treasure, death, or a newly faced monster (04C1:A002). */
+  function settle() {
+    if (!game) return;
+    if (game.loot) { const k = game.loot; game.loot = null; runFlow(async () => { game.shown = { ...game.player }; await treasure(game.rng, game.player, k.m, k.type, k.floor, { tables: A.tables, moneyScale: game.cheats.lessMoney ? 10 : 1 }, treasureIo); game.corpse = null; game.shown = null; }); return; }
+    if (game.dead) { onDeath(); return; }
+    const a = game.cheats?.ghost ? null : game.announceDue();
+    if (a) {
+      const T = A.statsText;
+      areaClear(0x26, 0x1ae);
+      paneText(0, 0x28, T.fighting, 15); paneText(0, 0x50, T.inView[a.dir] + T.view, 15);
+      game.messages.texts.push([0, 0x78, T.mtype + A.bestiary.types[a.m.type].name, 15, 0x2d0]);
+    }
   }
   // 04C1:1C86: "1) " .. "8) ", then each slot's name (", PLUS n" when enchanted) or dashes.
   function gearLines(isW) {
@@ -1008,12 +1016,8 @@ export async function boot(canvas, status, filesOverride) {
   const SN = () => A.spellNames;
   const LEVEL_COLORS = [6, 8, 3, 4, 5, 7, 6, 8, 3, 4];
   function afterAction(lines) {
-    const go = () => {
-      if (game.loot) { const ev = game.loot; game.loot = null; showLoot(ev); }
-      else if (game.dead) onDeath();
-      else saveNow();
-    };
-    if (lines) message(lines, go); else go();
+    if (lines) message(lines, () => { if (!busy) runFlow(() => {}); });
+    else if (!busy) runFlow(() => {});
   }
   function spellGrid(title, cat, entryFor, onPick, foot) {
     ui = { kind: 'grid', title, foot, entries: Array.from({ length: 30 }, (_, i) => entryFor(i)), onPick };
@@ -1058,14 +1062,15 @@ export async function boot(canvas, status, filesOverride) {
   }
 
 
+  /** 04C1:726F: with a raise dead contract, H.BIN's pages 0x1E and 0x1F; without one, page 0x20 and the end. */
   function onDeath() {
-    if (game.raiseDead()) {
-      message(['YOU HAVE DIED!', 'YOUR RAISE CONTRACT SAVES YOU.', 'YOU LOSE ONE CONSTITUTION.']);
-      saveNow();
-    } else {
-      if (slot >= 0) store.erase(slot);
-      screen = 'dead';
-    }
+    runFlow(async () => {
+      const raised = game.raiseDead();
+      if (!raised && slot >= 0) store.erase(slot);
+      for (const n of raised ? [0x1e, 0x1f] : [0x20]) { game.hint = n; await keyWait(); }
+      game.hint = -1; areaClear(0, 0x1ac);
+      if (!raised) { game = null; slot = -1; screen = 'slots'; }
+    });
   }
 
   function startGame() {
@@ -1080,6 +1085,7 @@ export async function boot(canvas, status, filesOverride) {
     if (sv) {
       try {
         game = restore(sv, { dung: A.dung }, ctx()); screen = 'explore';
+        if (game.selectTarget()) game.announced = game.facing;   // arriving beside a monster, no announcement (as DOSBox shows)
         if (game.inWild) enterWild();   // 04C1:AB14: a game saved outdoors resumes outdoors
       }
       catch (err) { notice = `SLOT ${i} IS DAMAGED: ${String(err.message).toUpperCase()}`; slot = -1; }
@@ -1157,7 +1163,7 @@ export async function boot(canvas, status, filesOverride) {
           const t = game.trapHere();
           if (t >= 0 && !game.dead) trapNotice(t);   // 04C1:AC41 runs after the tip and draws over it
         }
-        else if (k === 'F') { game.fight(); if (game.loot) { const ev = game.loot; game.loot = null; showLoot(ev); } }
+        else if (k === 'F') game.fight();
         else if (k === 'M') moneyView();
         else if (k === 'C') castMenu();
         else if (k === 'I') itemMenu();
@@ -1195,8 +1201,8 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === 'Q') { if (saveNow()) { game = null; slot = -1; screen = 'slots'; notice = 'GAME SAVED.'; } }
         else return;
         if (game && !game.dead && !game.cheats.ghost) game.selectTarget();   // 04C1:AC9C, once per command
-        if (game?.dead) onDeath();
-        else if (game && (k === 'U' || k === 'D') && game.floor !== floorBefore) saveNow();
+        if (game && !busy && !ui) runFlow(() => {});   // play what the command left, then settle
+        if (game && (k === 'U' || k === 'D') && game.floor !== floorBefore) saveNow();
         break;
     }
     draw();

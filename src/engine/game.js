@@ -1,9 +1,8 @@
 // Exploration state and rules (movement, doors, ladders, pits).
 import { Dungeon, MAP_W, MAP_H, RULES } from './dungeon.js';
 import { generateFloor, advanceMonsters, placeDragon } from './monsters.js';
-import { playerAttack, monsterTurn } from './combat.js';
-import { questStep, slayDragon, upgradeQuest, dragonFor, QUEST_FIRST, QUEST_FLOORS } from './quest.js';
-import { rollTreasure } from './loot.js';
+import { playerAttack, monsterTurn, opsWriter, TONES } from './combat.js';
+import { upgradeQuest, dragonFor, QUEST_FIRST, QUEST_FLOORS } from './quest.js';
 import { tickEffects, clearBattleEffects, battleEffect, preparationEffect, permanentEffect, payForCast, available, needsMonster, CAT, SOURCE, PILL_EFFECT } from './spells.js';
 import { PILLS } from './loot.js';
 import { CLASS } from './character.js';
@@ -33,6 +32,9 @@ export class Game {
     this.visited = new Uint8Array(MAP_W * MAP_H);
     this.pits = new Map(); // floor -> Set of x,y discovered chutes
     this.messages = [];
+    // Display steps for the message area, played by the page after each command.
+    this.ops = [];
+    this.cs = ctx.cs ?? (() => '');
     this.monsters = [];
     // Wilderness position (WORLD C8EA/C8EC/C8F2) and whether you are out there (C8EE).
     this.wild = { x: 0x862, y: 0x597, boat: 0, ...(ctx.wild ?? {}) };
@@ -156,39 +158,53 @@ export class Game {
 
   counter(a, lines) {
     const p = this.player, t = this.bestiary.types[a.m.type];
-    const dir = ['NORTH', 'SOUTH', 'WEST', 'EAST'][a.dir];
-    const r = monsterTurn(this.rng, p, a.m, t, this.tables.armor, this.floor, dir, this.cheats.god);
-    lines.push(...r.lines);
+    const r = monsterTurn(this.rng, p, a.m, t, this.tables.armor, this.floor, a.dir, this.cheats.god, { ops: this.ops, cs: this.cs, sound: !!this.sound });
     if (r.vanish) { const i = this.monsters.indexOf(a.m); if (i >= 0) this.monsters.splice(i, 1); }
-    if (p.hp <= 0) { lines.push('YOU HAVE BEEN KILLED!'); this.dead = true; }
+    if (p.hp < 0 && !this.dead) { this.dead = true; this.io.tone(TONES.death); }   // 04C1:BEEE, 726F
   }
+
+  /** The writer for this command's display steps. */
+  get io() { return opsWriter({ ops: this.ops, cs: this.cs, sound: !!this.sound }); }
 
   fight() {
     const a = this.adjacent();
     if (!a) return;   // 04C1:B88A: with nothing to fight, nothing happens
-    const p = this.player, t = this.bestiary.types[a.m.type];
-    const lines = [];
+    const p = this.player, t = this.bestiary.types[a.m.type], W = this.io, S = this.cs;
     const dmg = this.cheats.oneHit ? Math.max(1, a.m.hp) : playerAttack(this.rng, p, a.m, t, this.tables.weapons);
-    if (dmg <= 0) lines.push('YOU MISS.');
-    else { a.m.hp -= dmg; lines.push(`YOU HIT FOR ${dmg}.`); }
-    if (a.m.hp <= 0) this.kill(a.m, lines);
+    // 04C1:5E46: rows 0x28 and 0x50 cleared, a pause in the first view layout, then the result.
+    W.clear(0x26, 0x78);
+    if (!this.viewMode) W.delay(100);
+    let str;
+    if (dmg > 0) {
+      if (this.floor < 5) W.text(0, 0x28, S(0x26d2));
+      str = S([0x26fa, 0x2701, 0x26ee, 0x26f4][a.dir]) + (this.floor < 5 ? S(0x2708) : '') + dmg + S(0x270f);
+      W.tone(TONES.hit);
+      a.m.hp -= dmg;
+    } else str = S(0x271e);
+    W.text(0, 0x50, str);
+    const lines = [str];
     this.swingTime(lines);
-    this.messages = lines;
+    if (a.m.hp <= 0 && this.monsters.includes(a.m)) this.kill(a.m, lines);
   }
 
-  kill(m, lines) {
-    const t = this.bestiary.types[m.type];
+  /** 14A8:D51C: the kill: a tone, then the top line says so for a moment. */
+  kill(m, lines = []) {
+    const t = this.bestiary.types[m.type], W = this.io;
+    W.tone(TONES.kill);
+    if (t.kind !== 6) {
+      W.clear(0, 0x28); W.text(0, 0, this.cs(0x678d), 8);
+      if (!this.viewMode) W.delay(1050);
+      W.clear(0x26, 0x78);
+    }
     const i = this.monsters.indexOf(m);
     if (i >= 0) this.monsters.splice(i, 1);
-    this.loot = rollTreasure(this.rng, this.player, m, t, this.floor, this.tables.armor, { moneyScale: this.cheats.lessMoney ? 10 : 1 });
-    lines.push(`THE ${t.name} IS DEAD!`);
-    // 14A8:DBCC: a quest dragon's prize follows the ordinary treasure.
-    const step = questStep(m.type);
-    if (step >= 0) {
-      const nextType = step < 7 ? QUEST_FIRST + step + 1 : -1;
-      const ev = slayDragon(this.player, step, nextType >= 0 ? this.bestiary.types[nextType].name : null);
-      (this.loot ??= []).push(ev);
-    }
+    if (this.target === m) this.target = null;
+    // What it leaves is told by treasure.js once the page has shown the kill;
+    // until then the views still show it (14A8:D8F8 clears the record, not the screen).
+    this.loot = { m, type: t, floor: this.floor };
+    const dx = m.x - this.x, dy = m.y - this.y;
+    if (Math.abs(dx) + Math.abs(dy) === 1) this.corpse = { m, dir: dy < 0 ? 0 : dy > 0 ? 1 : dx < 0 ? 2 : 3 };
+    lines.push('KILLED');
   }
 
   /** Send a monster to a random open cell well away from the player. */
@@ -414,7 +430,7 @@ export class Game {
 
   visibleMonsters() {
     if (!this.bestiary) return [];
-    return this.monsters.map((m) => ({ x: m.x, y: m.y, pic: this.bestiary.picIndex(m.type), remap: this.bestiary.remap(m.type) }));
+    return [...this.monsters, ...(this.corpse ? [this.corpse.m] : [])].map((m) => ({ x: m.x, y: m.y, pic: this.bestiary.picIndex(m.type), remap: this.bestiary.remap(m.type) }));
   }
 
   lineOfSight(tx, ty) {
@@ -575,7 +591,7 @@ export class Game {
     const p = this.player, r = p.raise;
     if (!r) return false;
     p.raise = null;
-    if (p.con > 1) p.con--;
+    if (p.con > 2) p.con--;   // 04C1:72F8
     p.hp = p.hpMax; p.sp = p.spMax; p.poisoned = 0; p.diseased = 0;
     this.dead = false;
     // 04C1:726F: a contract bought in another dungeon takes you back to that dungeon's temple.

@@ -36,7 +36,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.21 — help, zoom, digging, tips and B)
+## Status (v0.22 — fights, treasure and the speaker)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -320,9 +320,43 @@ in it, is the original's mouse: the hot zone under the pointer is filled
 with cycling colours, and the square is the pointer itself. It comes with
 the mouse.
 
-Still to come from the comparison: fights (the monsters' turns, their
-panels and what a spell says when cast), the speaker, the mouse and the
-palette's timing.
+v0.22 makes fights look and sound like WORLD's, compared with DOSBox turn
+by turn. `F` clears the two rows under the top line and says what your
+blow did (04C1:5BEF): which side took how many points, or that you missed,
+with a line above it on the first floors. A monster's turn (04C1:615C)
+puts its line at the very top: where it stands, then the points it did or
+that it missed you, after WORLD's pauses. Breath, level drains, poison and
+disease show WORLD's eight-line notices and wait for a key; an attribute
+touch shows its line in red until a key, then in white. Lines stay until
+something clears them, as in the original, and the monster's label now
+shows its hit points below zero. A monster that becomes your opponent is
+announced once (04C1:A002), not on every frame. Health below zero, not at
+zero, is death; a raise dead contract then shows H.BIN's two pages, and
+without one, its last page ends the game.
+
+A kill (14A8:D51C) is announced on the top line for a moment, leaves the monster
+in view until its treasure has been told, and holds the panel's figures
+until the end, as WORLD does. The treasure is now WORLD's own routine in
+`src/engine/treasure.js`, in its order and with its odds: a drainer's pill
+and trap-door key, a weapon you lack and a suit of armour (take or leave),
+stones (the A/L/J/P/G/I choice, then your money until a key), a cup of
+health, an orb of thought, a magic item, a book or nothing,
+a spellbook, and a scroll, wand or spell paper (each with its SPELLS.HLP
+page), a quest dragon's prize and its weapon choice, and, at level 0, the
+tips about being hurt and about a level to gain. Every line is read from
+WORLD.EXE.
+
+With the sound on (`O`), the speaker plays WORLD's tones: a rising sweep
+when you hit, a falling one when you are hit, two notes for a kill and two
+long low ones for death. The palette now turns at 28 steps a second, as
+measured in DOSBox (WORLD turns it once per pass of its input loop).
+
+Characters imported from DOS files could not hit or be hit before this
+release (a fighting bonus at DS:C8B9 was not read); it is read now.
+
+Still to come from the comparison: what each spell says when cast, and the
+mouse (its hot zones, the cycling frame round the zone under the pointer,
+and clicks).
 
 Not yet: spell help pages; fast move and invisibility are recorded but have
 no effect yet.
@@ -349,7 +383,8 @@ src/engine/rng.js        Borland rand() stream
 src/engine/save.js       save slots, export/import, validation
 src/engine/equipment.js  class restrictions, save upgrades
 src/engine/town.js       store, temple, bank, inn rules
-src/engine/loot.js       post-kill treasure stages
+src/engine/loot.js       stone piles, experience, inventories
+src/engine/treasure.js   what a kill leaves, as WORLD tells it (14A8:D51C)
 src/engine/spells.js     spellbooks, spell effects, effect timers
 src/engine/weight.js     carrying weight and dropping
 src/engine/quest.js      dragon quest

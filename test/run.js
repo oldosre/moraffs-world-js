@@ -314,44 +314,54 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   console.log(`${n} town tests passed`);
 }
 
-// ---- loot ----
+// ---- loot (14A8:D51C, as treasure.js tells it) ----
+const { treasure } = await import('../src/engine/treasure.js');
+/** A page that answers every question the same way, and keeps the first line of each notice. */
+const autoIo = (digit = 0x31, letter = 'A') => {
+  const seen = [];
+  return { seen, cs: (o) => exe.cstr(o), u16: (o) => exe.u16(o),
+    notice: async (L) => { seen.push(L[0]); }, show: (L) => { seen.push(L[0]); }, key: async () => {},
+    digit: async () => digit, letter: async () => letter, text: (x, y, str) => { seen.push(str); }, clear: () => {},
+    delay: async () => {}, help: () => Array(8).fill(''), money: () => {} };
+};
 {
-  const { rollTreasure, takeStones, pileValue, upgradeInventory } = await import('../src/engine/loot.js');
-  let n = 0; const t4 = (name, fn) => { fn(); n++; console.log('ok -', name); };
-  const races = readRaces(exe), armor = readArmor(exe);
+  const { upgradeInventory } = await import('../src/engine/loot.js');
+  let n = 0; const t4 = async (name, fn) => { await fn(); n++; console.log('ok -', name); };
+  const races = readRaces(exe), armor = readArmor(exe), weapons = readWeapons(exe);
+  const ctx = { tables: { armor, weapons } };
   const mk = (cls, seed) => { const r = new Rng(seed); return makeCharacter(r, { name: 'L', raceIndex: 0, race: races[0], classIndex: cls, profile: rollProfile(r, races[0]) }); };
-  t4('drain field: undead and quest dragons drain, ordinary monsters do not', () => {
+  await t4('drain field: undead and quest dragons drain, ordinary monsters do not', () => {
     assert.equal(best.types[0].drain, 0);
     assert.ok(best.types.slice(26, 36).every((t) => t.drain > 0));
     assert.deepEqual(best.types.slice(108, 112).map((t) => t.drain), [1, 2, 3, 4]);
   });
-  t4('treasure is deterministic for a given random state', () => {
+  await t4('treasure is deterministic for a given random state', async () => {
     const a = mk(4, 1), b = mk(4, 1);
-    const ea = rollTreasure(new Rng(99), a, { level: 30 }, best.types[30], 30, armor);
-    const eb = rollTreasure(new Rng(99), b, { level: 30 }, best.types[30], 30, armor);
-    assert.deepEqual(ea, eb); assert.deepEqual(a, b);
+    await treasure(new Rng(99), a, { level: 30 }, best.types[30], 30, ctx, autoIo());
+    await treasure(new Rng(99), b, { level: 30 }, best.types[30], 30, ctx, autoIo());
+    assert.deepEqual(a, b);
   });
-  t4('over many kills every stage appears and money accumulates', () => {
-    const p = mk(4, 2), rng = new Rng(5), seen = new Set();
-    for (let i = 0; i < 4000; i++) {
-      p.hp = 1; p.sp = 0;
-      for (const ev of rollTreasure(rng, p, { level: 40 }, best.types[30], 40, armor)) {
-        seen.add(ev.type);
-        if (ev.type === 'stones') { takeStones(p, ev.pile, 0); assert.equal(ev.value, pileValue(ev.pile)); }
-      }
-    }
-    for (const k of ['kill', 'pill', 'key', 'armor', 'stones', 'cup', 'orb', 'item', 'spellItem']) assert.ok(seen.has(k), k);
-    assert.equal(p.keys[4], 1); assert.ok(p.stones.copper > 0);
+  await t4('over many kills every find appears, told in WORLD\'s words', async () => {
+    const p = mk(4, 2), rng = new Rng(5), io = autoIo();
+    for (let i = 0; i < 4000; i++) { p.hp = 1; p.sp = 0; p.weapons.fill(0); await treasure(rng, p, { level: 40 }, best.types[30], 40, ctx, io); }
+    const said = new Set(io.seen);
+    for (const o of [0x6862, 0x5dfd, 0x66c3, 0x6724, 0x68d6, 0x6081, 0x60cb, 0x6125]) assert.ok(said.has(exe.cstr(o)), exe.cstr(o));
+    assert.ok([...said].some((l) => l.startsWith(exe.cstr(0x5e0a))) && [...said].some((l) => l.startsWith(exe.cstr(0x5e86))) && [...said].some((l) => l.startsWith(exe.cstr(0x5ef7))));
+    assert.equal(p.keys[4], 1); assert.ok(p.stones.copper > 0); assert.ok(p.pills.some(Boolean));
   });
-  t4('monks get no armour, cups or items; fighters get only spell papers', () => {
+  await t4('monks find no weapons, armour, items or spells; fighters only spell papers', async () => {
     const m = mk(2, 3), f = mk(0, 4), rng = new Rng(8);
+    const before = JSON.stringify([m.weapons, m.armors, m.items, m.spells, m.scrolls, m.wands, m.papers]);
     for (let i = 0; i < 3000; i++) {
       m.hp = 1; f.hp = 1;
-      for (const e of rollTreasure(rng, m, { level: 20 }, best.types[0], 20, armor)) assert.ok(!['armor', 'cup', 'item', 'book', 'spellItem'].includes(e.type));
-      for (const e of rollTreasure(rng, f, { level: 20 }, best.types[0], 20, armor)) if (e.type === 'spellItem') assert.equal(e.kind, 'SPELL PAPER');
+      await treasure(rng, m, { level: 20 }, best.types[0], 20, ctx, autoIo());
+      await treasure(rng, f, { level: 20 }, best.types[0], 20, ctx, autoIo());
     }
+    assert.equal(JSON.stringify([m.weapons, m.armors, m.items, m.spells, m.scrolls, m.wands, m.papers]), before);
+    const sum = (a) => a.flat().reduce((x, y) => x + y, 0);
+    assert.equal(sum(f.scrolls) + sum(f.wands), 0); assert.ok(sum(f.papers) > 0);
   });
-  t4('older characters gain empty inventories', () => {
+  await t4('older characters gain empty inventories', () => {
     const p = upgradeInventory({ name: 'OLD' });
     assert.equal(p.keys.length, 18); assert.equal(p.scrolls[3].length, 45); assert.equal(p.items.healPotion, 0);
   });
@@ -363,17 +373,17 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   const { readSpellNames } = await import('../src/data/exe.js');
   const S = await import('../src/engine/spells.js');
   const TownMod = await import('../src/engine/town.js');
-  let n = 0; const t5 = (name, fn) => { fn(); n++; console.log('ok -', name); };
+  let n = 0; const t5 = async (name, fn) => { await fn(); n++; console.log('ok -', name); };
   const races = readRaces(exe);
   const files = { dung: read('DUNG.BIN') };
   const tables = { weapons: readWeapons(exe), armor: readArmor(exe) };
   const mk = (cls, seed = 1) => { const r = new Rng(seed); return makeCharacter(r, { name: 'M', raceIndex: 0, race: races[0], classIndex: cls, profile: rollProfile(r, races[0]) }); };
   const names = readSpellNames(exe);
-  t5('120 spell names read from WORLD.EXE', () => {
+  await t5('120 spell names read from WORLD.EXE', () => {
     assert.equal(names.length, 4);
     for (const cat of names) { assert.equal(cat.length, 30); for (const s of cat) assert.match(s, /^[A-Z][A-Z0-9 '\-.]+$/); }
   });
-  t5('starting spellbooks by class', () => {
+  await t5('starting spellbooks by class', () => {
     const count = (p) => p.spells.flat().filter(Boolean).length;
     assert.equal(count(mk(0)), 0); assert.equal(count(mk(2)), 120); assert.equal(count(mk(3)), 2); assert.equal(count(mk(5)), 3);
     assert.ok(mk(3).spells[S.CAT.WIZARD][1]); assert.ok(mk(4).spells[S.CAT.PRIEST][2]);
@@ -387,27 +397,27 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
       if (!D.rock(x, y, 5) && !g.monsterAt(x, y) && D.between(x, y, m.x, m.y, 5) === 3) { g.x = x; g.y = y; g.facing = d; return { g, p, m }; }
     }
   };
-  t5('battle damage spell costs its level in SP and hurts the monster', () => {
+  await t5('battle damage spell costs its level in SP and hurts the monster', () => {
     const { g, p, m } = fightGame(2, 3);
     const hp = m.hp, sp = p.sp;
     const r = g.cast(S.CAT.WIZARD, 7, S.SOURCE.BOOK, names); // a fixed-50 spell
     assert.ok(r.ok); assert.equal(p.sp, sp - 3);
     assert.ok(m.hp === hp - 50 || !g.monsters.includes(m));
   });
-  t5('battle spells refuse without a monster; permanent spells need town', () => {
+  await t5('battle spells refuse without a monster; permanent spells need town', () => {
     const p = mk(2); p.sp = 50; p.spMax = 50;
     const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
     assert.ok(!g.cast(S.CAT.WIZARD, 1, S.SOURCE.BOOK, names).ok);
     g.changeFloor(3); assert.ok(!g.cast(S.CAT.PERMANENT, 1, S.SOURCE.BOOK, names).ok);
   });
-  t5('permanent spell in town spends SP and max SP; enchant feeds combat', () => {
+  await t5('permanent spell in town spends SP and max SP; enchant feeds combat', () => {
     const p = mk(2); p.sp = p.spMax = 50;
     const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
     const r = g.cast(S.CAT.PERMANENT, 6, S.SOURCE.BOOK, names); // weapon +2
     assert.ok(r.ok); assert.equal(p.wEnchant[0], 2); assert.equal(p.spMax, 47); assert.equal(p.sp, 47);
     assert.ok(!g.cast(S.CAT.PERMANENT, 6, S.SOURCE.BOOK, names).ok, 'no effect twice');
   });
-  t5('scroll creation, then fighters read only papers', () => {
+  await t5('scroll creation, then fighters read only papers', () => {
     const p = mk(2); p.sp = p.spMax = 50;
     const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
     assert.ok(g.cast(S.CAT.PERMANENT, 2, S.SOURCE.BOOK, names, { cat: S.CAT.WIZARD, idx: 5 }).ok);
@@ -415,7 +425,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     const f = mk(0); f.scrolls[2][5] = 1; f.papers[2][5] = 1;
     assert.ok(!S.available(f, 2, 5, S.SOURCE.SCROLL)); assert.ok(S.available(f, 2, 5, S.SOURCE.PAPER));
   });
-  t5('wand charge used; sleep stops counterattacks; effects expire', () => {
+  await t5('wand charge used; sleep stops counterattacks; effects expire', () => {
     const { g, p, m } = fightGame(3, 5);
     p.wands[S.CAT.WIZARD][0] = 2; m.level = 1;
     g.cast(S.CAT.WIZARD, 0, S.SOURCE.WAND, names);
@@ -427,7 +437,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     for (let i = 0; i < 70; i++) S.tickEffects(p);
     assert.equal(p.eff.protect, 0);
   });
-  t5('self spells work with no monster, last 60 moves, and end on a ladder', () => {
+  await t5('self spells work with no monster, last 60 moves, and end on a ladder', () => {
     const { g, p } = fightGame(3, 5);
     g.monsters = []; g.facing = 0;
     const W = S.CAT.WIZARD; p.spells[W].fill(1); p.sp = p.spMax = 999;
@@ -449,7 +459,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     for (const d of [0, 1, 2, 3]) if (g.passWallTarget(d)) { assert.ok(g.cast(W, 19, S.SOURCE.BOOK, names, d).ok); moved = true; break; }
     if (moved) assert.ok(g.x !== x0 || g.y !== y0);
   });
-  t5('preparation enchantments clear at the inn; pills trade stats', () => {
+  await t5('preparation enchantments clear at the inn; pills trade stats', () => {
     const p = mk(4); p.sp = p.spMax = 30; p.jewels = 100;
     const g = new Game(files, 1, { rng: new Rng(1), bestiary: best, tables, player: p, start: { x: 0x38, y: 0x3c } });
     const str = p.str;
@@ -459,7 +469,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     p.pills[1] = 1; const int0 = p.int, agi0 = p.agi; g.takePill('GREEN');
     assert.equal(p.int, int0 + 4); assert.equal(p.agi, agi0 - 2); assert.equal(p.pills[1], 0);
   });
-  t5('items: potion heals, teleport returns to town, grenade kills', () => {
+  await t5('items: potion heals, teleport returns to town, grenade kills', () => {
     const { g, p, m } = fightGame(0, 7);
     p.items.healPotion = 1; p.hp = 3; g.useItem('healPotion'); assert.equal(p.hp, p.hpMax);
     if (best.types[m.type].imm !== 100) { p.items.grenade = 1; g.useItem('grenade'); assert.ok(!g.monsters.includes(m)); assert.ok(g.loot); }
@@ -470,7 +480,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
 
 // ---- quest dragons and cheats ----
 {
-  let n = 0; const t5 = (name, fn) => { fn(); n++; console.log('ok -', name); };
+  let n = 0; const t5 = async (name, fn) => { await fn(); n++; console.log('ok -', name); };
   const files = { dung: read('DUNG.BIN') };
   const tables = { weapons: readWeapons(exe), armor: readArmor(exe) };
   const races = readRaces(exe);
@@ -479,7 +489,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   const { QUEST_FLOORS, enhanceWeapon } = await import('../src/engine/quest.js');
   const loot = await import('../src/engine/loot.js');
   const { serialize: ser, restore: res } = await import('../src/engine/save.js');
-  t5('each quest floor holds its dragon until slain; the lair is remembered', () => {
+  await t5('each quest floor holds its dragon until slain; the lair is remembered', () => {
     const p = mk(), g = game(p);
     QUEST_FLOORS.forEach((f, i) => { g.changeFloor(f); assert.equal(g.monsters[0].type, 104 + i); assert.ok(g.monsters[0].hp > f * 20); });
     g.changeFloor(5); assert.ok(g.monsters.every((m) => m.type < 104));
@@ -487,25 +497,25 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     g.monsterCache.clear(); g.changeFloor(4);
     const d = g.monsters[0]; assert.ok(Math.abs(d.x - lx) <= 7 && Math.abs(d.y - ly) <= 7);
   });
-  t5('slaying dragons grants their prizes and stops them returning', () => {
+  await t5('slaying dragons grants their prizes and stops them returning', async () => {
     const p = mk(), g = game(p);
     for (const [i, f] of QUEST_FLOORS.entries()) {
       g.changeFloor(f); const d = g.monsters[0]; g.kill(d, []);
-      const ev = g.loot.at(-1); assert.equal(ev.type, 'quest'); assert.equal(ev.step, i);
-      g.loot = null;
+      const k = g.loot; g.loot = null; assert.equal(k.type.index, 104 + i);
+      p.weapons[3] = 1; await treasure(g.rng, p, k.m, k.type, k.floor, { tables }, autoIo(0x34));
     }
-    p.weapons[3] = 1; assert.ok(enhanceWeapon(p, 3, 100)); assert.equal(p.wEnchant[3], 100); assert.ok(!enhanceWeapon(p, 5, 25));
+    assert.equal(p.wEnchant[3], 100);
     assert.equal(p.quest, 255); assert.equal(p.bodyArmor, 25); assert.equal(p.gauntlet, 50); assert.equal(p.ringProt, 50);
     g.monsterCache.clear(); g.changeFloor(4); assert.ok(g.monsters.every((m) => m.type < 104));
     const h = res(ser(g), files, { rng: new Rng(1), bestiary: best, tables });
     assert.equal(h.player.quest, 255); h.monsterCache.clear(); h.changeFloor(200); assert.ok(h.monsters.every((m) => m.type < 104));
   });
-  t5('older saves get the dragon added to an already cached quest floor', () => {
+  await t5('older saves get the dragon added to an already cached quest floor', () => {
     const p = mk(), g = game(p); g.changeFloor(8);
     g.monsters.shift(); g.changeFloor(9); g.changeFloor(8);
     assert.equal(g.monsters[0].type, 105);
   });
-  t5('cheats: god mode, walking through walls, floating over pits, free items', () => {
+  await t5('cheats: god mode, walking through walls, floating over pits, free items', () => {
     const p = mk(), g = game(p); g.changeFloor(30);
     g.cheats.god = true; p.hp = 5; const lvl = p.level;
     const m = g.monsters.find((x) => best.types[x.type].breath) ?? g.monsters[1];
@@ -525,19 +535,20 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     const h = res(ser(g), files, { rng: new Rng(1), bestiary: best, tables });
     assert.deepEqual(h.cheats, { god: true, ghost: true, float: false, freeItems: true, keys: false, oneHit: false, freeSpells: false, travel: false, lessMoney: false });
   });
-  t5('the gauntlet adds to the player\'s hit score', () => {
+  await t5('the gauntlet adds to the player\'s hit score', () => {
     const w = readWeapons(exe), p = { level: 1, str: 1, luck: 1, combatBonus: 0, weapon: 0, gauntlet: 0, eff: {} };
     const hits = (gl) => { p.gauntlet = gl; const r = new Rng(4); let n = 0; for (let i = 0; i < 2000; i++) if (playerAttack(r, p, { level: 1 }, best.types[0], w) > 0) n++; return n; };
     assert.ok(hits(50) > hits(0));
   });
-  t5('dragon floors warn on arrival and the map points the way', () => {
+  await t5('dragon floors warn on arrival and the map points the way', async () => {
     const p = mk(), g = game(p);
     g.changeFloor(8); assert.equal(g.hint, 1);
     const d = g.monsters[0]; g.x = d.x + 10; g.y = d.y + 3; assert.equal(g.dragonDirection(), 2);
     g.x = d.x - 2; g.y = d.y + 5; assert.equal(g.dragonDirection(), 0);
     g.x = d.x; g.y = d.y - 1; assert.equal(g.dragonDirection(), 1);
     g.x = d.x - 4; g.y = d.y; assert.equal(g.dragonDirection(), 3);
-    g.kill(d, []); g.loot = null; assert.equal(g.dragonDirection(), -1);
+    g.kill(d, []); const k = g.loot; g.loot = null; p.weapons[1] = 1;
+    await treasure(g.rng, p, k.m, k.type, k.floor, { tables }, autoIo(0x32)); assert.equal(g.dragonDirection(), -1);
     g.changeFloor(0); assert.equal(g.hint, 27);
     g.changeFloor(8); assert.notEqual(g.hint, 1); assert.equal(g.dragonDirection(), -1);
     const { readStatsText, readHints } = exeMod;
@@ -547,7 +558,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
   });
   {
     const W = await import('../src/engine/weight.js');
-    t5('loaded weight, move cost and dropping', () => {
+    await t5('loaded weight, move cost and dropping', () => {
       const p = mk(); p.agi = 10; p.weight = 150;
       const base = W.loadedWeight(p, tables);
       assert.equal(base, 150 + tables.armor[0].weight + tables.weapons[0].weight);
@@ -559,7 +570,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
       assert.ok(!W.dropItem(p, 'armor', 0)); assert.ok(!W.dropItem(p, 'weapon', 0));
       assert.ok(W.dropItem(p, 'coins', 0)); assert.equal(p.stones.copper, 0); assert.equal(p.stones.jewel, 1000);
     });
-    t5('monster strikes follow action timers and need an open square', () => {
+    await t5('monster strikes follow action timers and need an open square', () => {
       const strikes = (heavy) => {
         const p = mk(); p.hp = p.hpMax = 1e9; p.agi = 10; if (heavy) p.armors[6] = 20;
         const g = game(p, 3); g.changeFloor(20); g.cheats.god = true;
@@ -568,20 +579,19 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
         for (let d = 0; d < 4 && !spot; d++) { const x = m.x - [0, 0, -1, 1][d], y = m.y - [-1, 1, 0, 0][d];
           if (g.dungeon.between(x, y, m.x, m.y, 20) === 3 && !g.monsterAt(x, y)) spot = [x, y]; }
         g.x = spot[0]; g.y = spot[1]; g.monsters = [m];
-        let n = 0; for (let i = 0; i < 300; i++) { const l = []; g.endTurn(l); n += l.length; m.x = m.x; g.monsters = [m]; }
+        let n = 0; for (let i = 0; i < 300; i++) { g.ops = []; g.endTurn([]); n += g.ops.filter((o) => o.t === 'text' && o.y === 0).length; g.monsters = [m]; }
         return n;
       };
       const light = strikes(false), heavy = strikes(true);
       assert.ok(light > 0 && heavy > light * 2, `${light} vs ${heavy}`);
     });
   }
-  t5('trap doors: key or cheat needed; landing is 10..69 x 10..99', () => {
-    const { rollTreasure } = loot;
+  await t5('trap doors: key or cheat needed; landing is 10..69 x 10..99', async () => {
     const plain = best.types.findIndex((t) => !t.drain), drainer = best.types.findIndex((t) => t.drain > 0);
     const p = mk(), r = new Rng(2);
-    for (let i = 0; i < 300; i++) rollTreasure(r, p, { level: 30 }, best.types[plain], 30, tables.armor);
+    for (let i = 0; i < 300; i++) await treasure(r, p, { level: 30 }, best.types[plain], 30, { tables }, autoIo());
     assert.equal(p.keys[3], 0);
-    rollTreasure(r, p, { level: 30 }, best.types[drainer], 30, tables.armor); assert.equal(p.keys[3], 1);
+    await treasure(r, p, { level: 30 }, best.types[drainer], 30, { tables }, autoIo()); assert.equal(p.keys[3], 1);
     const g = game(mk()); g.changeFloor(25);
     let spot = null;
     for (let y = 1; y < 109 && !spot; y++) for (let x = 1; x < 79; x++)
@@ -596,7 +606,7 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     const tt = h.trapHere(); assert.ok(tt >= 10); assert.equal(h.trapDoor(), 'used'); assert.equal(h.floor, tt);
     assert.ok(g.x >= 10 && g.x < 70 && g.y >= 10 && g.y < 100 && !g.dungeon.rock(g.x, g.y, t));
   });
-  t5('arrows pick which neighbouring monster you fight', () => {
+  await t5('arrows pick which neighbouring monster you fight', () => {
     const p = mk(), g = game(p); g.changeFloor(20);
     let spot = null;
     for (let y = 2; y < 108 && !spot; y++) for (let x = 2; x < 78 && !spot; x++) {
@@ -613,14 +623,14 @@ class MemStorage { constructor() { this.m = new Map(); } getItem(k) { return thi
     assert.equal(g.step(d2), 'face'); assert.equal(g.x, x); assert.equal(g.adjacent().m, m2); assert.equal(g.adjacent().dir, d2);
     g.monsters = [m1]; assert.equal(g.selectTarget().m, m1); assert.equal(g.facing, d1);
   });
-  t5('ladders stop at 201 and chutes at 180', () => {
+  await t5('ladders stop at 201 and chutes at 180', () => {
     const g = game(mk()); const D = g.dungeon;
     for (let f = 175; f < 230; f++) for (let y = 0; y < 110; y++) for (let x = 0; x < 80; x++) {
       const l = D.ladderDelta(x, y, f); if (l > 0) assert.ok(f + l <= 201, `ladder ${f}->${f + l}`);
       const t = D.pitfallTarget(x, y, f); if (t !== f) assert.ok(t <= 180, `chute ${f}->${t}`);
     }
   });
-  t5('cheats: one-hit kills, free spells, unlimited rise and sink', () => {
+  await t5('cheats: one-hit kills, free spells, unlimited rise and sink', () => {
     const p = mk(), g = game(p); g.changeFloor(30);
     g.cheats.oneHit = true;
     const m = g.monsters.find((q) => [0, 1, 2, 3].some((d) => g.dungeon.between(q.x, q.y, q.x + [0, 0, -1, 1][d], q.y + [-1, 1, 0, 0][d], 30) === 3));

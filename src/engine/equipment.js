@@ -32,6 +32,7 @@ export function upgradeCharacter(p) {
   p.bank ??= 0;
   p.stones ??= { copper: 0, silver: 0, ivory: 0, gold: 0, platinum: 0, jewel: 0 };
   p.poisoned ??= 0; p.diseased ??= 0;
+  p.combatBonus ??= 0;   // DS:C8B9, a fighting bonus the hit scores add (04C1:5C6E, 64B4)
   if (p.raise === undefined) p.raise = { floor: 0, x: 0x38, y: 0x3c };
   p.ageHours ??= 0;
   upgradeInventory(p);

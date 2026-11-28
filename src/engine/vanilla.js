@@ -54,7 +54,7 @@ export function readVanilla(buf) {
     str: clamp(w(0x812), 0, 32767), int: clamp(w(0x814), 0, 32767), wis: clamp(w(0x816), 0, 32767),
     con: clamp(w(0x818), 0, 32767), agi: clamp(w(0x81a), 0, 32767), luck: clamp(w(0x81c), 0, 32767),
     items: Object.fromEntries(Object.entries(ITEM_OFS).map(([k, o]) => [k, b(o)])),
-    bodyArmor: b(0x7d0), ringProt: b(0x7d1), antimagic: b(0x7d2), gauntlet: b(0x846),
+    bodyArmor: b(0x7d0), ringProt: b(0x7d1), antimagic: b(0x7d2), gauntlet: b(0x846), combatBonus: b(0x7c7),
     pills: Array.from({ length: 6 }, (_, i) => b(PILL_OFS + i)),
     weapon: clamp(w(0x9b), 0, 7), weapons: Array.from({ length: 12 }, (_, i) => (i < 8 ? b(0x81 + i) : 0)),
     wEnchant: Array.from({ length: 8 }, (_, i) => sb(0x8e + i)),
@@ -103,7 +103,7 @@ export function writeVanilla(p, where = {}) {
   l(0x454, p.jewels); l(0x458, p.bank);
   ['str', 'int', 'wis', 'con', 'agi', 'luck'].forEach((k, i) => w(0x812 + 2 * i, p[k]));
   for (const [k, o] of Object.entries(ITEM_OFS)) b(o, p.items?.[k] ?? 0);
-  b(0x7d0, p.bodyArmor ?? 0); b(0x7d1, p.ringProt ?? 0); b(0x7d2, p.antimagic ?? 0); b(0x846, p.gauntlet ?? 0);
+  b(0x7c7, p.combatBonus ?? 0); b(0x7d0, p.bodyArmor ?? 0); b(0x7d1, p.ringProt ?? 0); b(0x7d2, p.antimagic ?? 0); b(0x846, p.gauntlet ?? 0);
   for (let i = 0; i < 6; i++) b(PILL_OFS + i, p.pills?.[i] ?? 0);
   w(0x9b, p.weapon); for (let i = 0; i < 8; i++) { b(0x81 + i, p.weapons[i] ?? 0); sb(0x8e + i, p.wEnchant?.[i] ?? 0); }
   w(0xc0, p.armor); for (let i = 0; i < 7; i++) { b(0xb0 + i, p.armors[i] ?? 0); sb(0xb8 + i, p.aEnchant?.[i] ?? 0); }
