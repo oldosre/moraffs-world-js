@@ -76,16 +76,11 @@ function oldAssets(p1) {
   return { old: { bySlot, pixie: picRuns(recs[P1_SLOTS.indexOf(PIXIE_SLOT)]) } };
 }
 
-// Legend rows: [green text, yellow hotkeys], 19 columns, second column at 9.
-const LEGEND_ROWS = [['WEAPONS', 0, 'MONEY', 0], ['ARMOR', 0, 'POCKETS', 0], ['ZOOM', 0, 'CAST SPELL', 0],
-  ['FIGHT', 0, 'USE ITEM', 4], ['WAIT', 3, 'UP', 0], ['DOWN', 0, 'TRAP KEY', 5], ['SAVE', 0, 'QUIT-SAVE', 0], ['X-MAP', 0, '', -1]];
-const LEGEND = LEGEND_ROWS.map(([a, ka, b, kb]) => {
-  const row = (a.padEnd(9) + b).padEnd(19).split('');
-  const hot = ' '.repeat(19).split('');
-  hot[ka] = row[ka]; row[ka] = ' ';
-  if (kb >= 0) { hot[9 + kb] = row[9 + kb]; row[9 + kb] = ' '; }
-  return [row.join(''), hot.join('')];
-});
+// 236A:3A72: the command panel, eleven lines box-fitted across x 0x48C..0x63F:
+// green lines with the key letters blanked (colour 8), then lines holding
+// only the letters (colour 4).  Line 7 says what O does (DS:119F, the sound).
+const PANEL_TEXT = [0x84f1, 0x8505, 0x8519, 0x852d, 0x8541, 0x8555, 0x8569, [0x858f, 0x857d], 0x85a1, 0x85a1, 0x85b4];
+const PANEL_KEYS = [0x85c8, 0x85dc, 0x85f0, 0x8604, 0x8618, 0x862c, 0x8640, 0x8654, 0x8666, 0x8679, 0x868c];
 const LEGEND_Y = [0, 0x28, 0x4f, 0x76, 0x9d, 0xc4, 0xea, 0x114, 0x13b, 0x162, 0x188];
 const STAT_LABELS = ['STRENGTH:', 'INTELLIGENCE:', 'WISDOM:', 'CONSTITUTION:', 'AGILITY:', 'LUCK:'];
 
@@ -99,8 +94,11 @@ export async function boot(canvas, status, filesOverride) {
   const renderer = new Renderer(video, { pics: A.pics, door: A.walls[0], wall: A.walls[1], old: A.old });
   try { renderer.style = Math.min(Number(localStorage.getItem('mw.viewStyle')) || 0, renderer.styles - 1); } catch { /* private mode */ }
   // The old style also had the old colours 0..15.
+  // Colour 0 as ( ) * have raised it (DS:CDD7..CDD9, the DAC's low six bits).
+  const bgTint = [0, 0, 0];
   const floorPalette = (f) => {
     const p = buildPalette(f);
+    if (bgTint.some(Boolean)) bgTint.forEach((v, k) => { v &= 63; p[k] = ((v << 2) | (v >> 4)) & 255; });
     if (renderer.oldStyle) OLD_FIXED.forEach((c, i) => c.forEach((v, k) => { p[i * 3 + k] = ((v << 2) | (v >> 4)) & 255; }));
     return p;
   };
@@ -165,26 +163,30 @@ export async function boot(canvas, status, filesOverride) {
     D(X1 + 1, Y2 - 43, pre + Math.round(xv).toString().padEnd(20), 15);
   }
 
+  // 04C1:5A42: E, the next seven levels and the experience each needs, in
+  // the message area ("%-20.0f" after the level and DS:1BA6).
+  /** Lines for the message area as 04C1:22FF puts them there (drawn by 04C1:216B). */
+  const paneLines = (ls) => Object.assign(ls, { pane: true });
+  function expNeeded() {
+    const p = game.player;
+    game.messages = paneLines([A.exe.cstr(0x26ad), ...Array.from({ length: 7 }, (_, i) => `${p.level + 1 + i}${A.exe.cstr(0x1ba6)}${Math.round(experienceForLevel(p.level + i))}`)]);
+  }
   function drawExplore() {
     video.palette = floorPalette(game.floor);
     video.clear(0);
     renderer.views(game);
     renderer.minimap(game);
     if (ui) { /* pane drawn last */ }
-    // Command legend: each row is one 19-column string box-fitted across
-    // x 0x48C..0x63F; hotkey letters are redrawn in yellow on top.
-    LEGEND.forEach(([green, yellow], i) => {
-      const y = LEGEND_Y[i];
-      sf.fit(video, 0x48c, y, 0x63f, 0, green, 8);
-      sf.fit(video, 0x48c, y, 0x63f, 0, yellow, 4);
-    });
+    PANEL_TEXT.forEach((o, i) => sf.fit(video, 0x48c, LEGEND_Y[i], 0x63f, 0, A.exe.cstr(Array.isArray(o) ? o[game.sound ? 1 : 0] : o), 8));
+    PANEL_KEYS.forEach((o, i) => sf.fit(video, 0x48c, LEGEND_Y[i], 0x63f, 0, A.exe.cstr(o), 4));
     // 04C1:A08F: while you face a monster, say which view it is in and what it is.
     const foe = game.cheats?.ghost ? null : game.adjacent();
     if (foe) {
       const T = A.statsText;
       game.note = [T.fighting, T.inView[foe.dir] + T.view, T.mtype + A.bestiary.types[foe.m.type].name];
     } else game.note = null;
-    const hint = game.hint >= 0 ? A.hints[game.hint] : null;
+    // Hints, and the lines 04C1:22FF / 22D7 put in the message area, are drawn by 04C1:216B.
+    const hint = game.hint >= 0 ? A.hints[game.hint] : game.messages?.pane ? game.messages : null;
     if (hint) {
       // 04C1:216B: eight orange lines from y 0x28, long ones fitted to 0x29E.
       hint.forEach((line, i) => {
@@ -840,7 +842,7 @@ export async function boot(canvas, status, filesOverride) {
     slot = i;
     if (sv) {
       try {
-        game = restore(sv, { dung: A.dung }, ctx()); screen = 'explore'; game.say(`WELCOME BACK, ${game.player.name}.`);
+        game = restore(sv, { dung: A.dung }, ctx()); screen = 'explore';
         if (game.inWild) enterWild();   // 04C1:AB14: a game saved outdoors resumes outdoors
       }
       catch (err) { notice = `SLOT ${i} IS DAMAGED: ${String(err.message).toUpperCase()}`; slot = -1; }
@@ -908,6 +910,7 @@ export async function boot(canvas, status, filesOverride) {
         if (ui) { uiKey(k); break; }
         game.hint = -1;   // a hint stays up until the next command
         game.effectsPage = 0;
+        const floorBefore = game.floor;
         if (e.code in moves) game.step(moves[e.code]);
         else if (k === 'F') { game.fight(); if (game.loot) { const ev = game.loot; game.loot = null; showLoot(ev); } }
         else if (k === 'M') moneyView();
@@ -918,9 +921,14 @@ export async function boot(canvas, status, filesOverride) {
           const r = game.trapDoor();
           if (r === 'used') { game.say('THE TRAP DOOR DROPS YOU!', `YOU LAND ON FLOOR ${game.floor}.`); saveNow(); }
           else if (r === 'locked') game.messages = game.trapLines(game.trapHere());
-          else game.say('THERE IS NO TRAP DOOR HERE.');
+          else game.messages = paneLines([0x32b7, 0x32cc, 0x1476, 0x32e8, 0x1476, 0x1476, 0x1476, 0x1476].map((o) => A.exe.cstr(o)));   // 04C1:B51F
         }
-        else if (k === 'T') game.wait();
+        else if (k === 'T' || k === ' ') game.wait();   // 04C1:BD6C
+        else if (k === 'O') game.sound = game.sound ? 0 : 1;   // 04C1:B3C2: DS:119F, and the panel says so
+        else if (k === 'E') expNeeded();
+        else if (k === 'Escape') game.messages = [];   // 04C1:B317: the message area cleared
+        else if (k === '*' || k === '(' || k === ')') { const i = '*()'.indexOf(k); bgTint[i] = (bgTint[i] + 0x10) & 255; }   // 04C1:B4A5, B4B5, B4C5: colour 0's red, green, blue
+        else if (k === '|') game.player.hp += 10;   // 04C1:BB29: ten health, over the maximum too
         else if (k === 'U') { const shop = game.up(); if (shop) LOCATIONS[shop](); }
         else if (k === 'W' || k === 'A') equipMenu(k);
         else if (k === 'D') game.down();
@@ -940,12 +948,12 @@ export async function boot(canvas, status, filesOverride) {
         else if (k === 'L') dropMenu();
         else if (k === '1' || k === '2') game.effectsPage = Number(k);   // spells in effect, pages 1 and 2
         else if (e.code === 'Backquote' && e.ctrlKey) cheatMenu();   // Ctrl+` or Ctrl+~
-        else if (k === 'S') { if (saveNow()) game.say(`GAME SAVED TO SLOT ${slot}.`); }
+        else if (k === 'S') saveNow();   // 04C1:BDE6: saved without a word
         else if (k === 'Q') { if (saveNow()) { game = null; slot = -1; screen = 'slots'; notice = 'GAME SAVED.'; } }
         else return;
         if (game && !game.dead && !game.cheats.ghost) game.selectTarget();   // 04C1:AC9C, once per command
         if (game?.dead) onDeath();
-        else if (game && (k === 'U' || k === 'D') && game.messages[0]?.match(/^(CLIMBED|DESCENDED)/)) saveNow();
+        else if (game && (k === 'U' || k === 'D') && game.floor !== floorBefore) saveNow();
         break;
     }
     draw();

@@ -165,7 +165,7 @@ export class Game {
 
   fight() {
     const a = this.adjacent();
-    if (!a) { this.say('THERE IS NOTHING TO FIGHT.'); return; }
+    if (!a) return;   // 04C1:B88A: with nothing to fight, nothing happens
     const p = this.player, t = this.bestiary.types[a.m.type];
     const lines = [];
     const dmg = this.cheats.oneHit ? Math.max(1, a.m.hp) : playerAttack(this.rng, p, a.m, t, this.tables.weapons);
@@ -315,9 +315,10 @@ export class Game {
 
   wait() {
     if (this.player?.eff) tickEffects(this.player, this.cheats.god);
-    const lines = ['TIME PASSES.'];
+    // 04C1:BD6C: the turn passes without a word; only what happens in it is told.
+    const lines = [];
     this.endTurn(lines);
-    this.messages = lines;
+    if (lines.length) this.messages = lines;
   }
 
   seen(x, y) { return this.visited[y * MAP_W + x] === 1; }
@@ -526,13 +527,14 @@ export class Game {
     const D = this.dungeon, shop = D.shopType(this.x, this.y, this.floor);
     if (shop) return shop;
     const l = D.ladderDelta(this.x, this.y, this.floor);
-    if (l < 0) { if (this.player?.eff) clearBattleEffects(this.player); this.changeFloor(this.floor + l); this.say(`CLIMBED TO FLOOR ${this.floor}.`); }
-    else this.say('NO LADDER UP HERE.');
+    // 04C1:B3DB clears the message area, then climbs if it can; it says nothing.
+    this.messages = [];
+    if (l < 0) { if (this.player?.eff) clearBattleEffects(this.player); this.changeFloor(this.floor + l); }
   }
 
   down() {
     const l = this.dungeon.ladderDelta(this.x, this.y, this.floor);
-    if (l > 0) { if (this.player?.eff) clearBattleEffects(this.player); this.changeFloor(this.floor + l); this.say(`DESCENDED TO FLOOR ${this.floor}.`); }
+    if (l > 0) { if (this.player?.eff) clearBattleEffects(this.player); this.changeFloor(this.floor + l); this.messages = []; }   // 04C1:B549: silently
     else this.say('NO LADDER DOWN HERE.');
   }
 

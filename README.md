@@ -36,7 +36,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.18 — detailed pockets, bitmap font)
+## Status (v0.19 — the original's command panel and keys)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -255,6 +255,27 @@ armor, gauntlet and trap door keys. The **Font** button under the screen
 switches all lettering to the bitmap font of the 1992 Beginner's Version;
 copy that version's `800X600.FNT` into your game folder for it. The glyphs
 match DOSBox captures of 4.0.
+
+v0.19 begins a pass that compares this engine with WORLD 6.1 in DOSBox
+screen by screen, as the Dungeons of the Unforgiven engine was. The command
+panel is now the original's (236A:3A72): its eleven lines are read from
+WORLD.EXE and drawn where it draws them, green with the key letters in
+yellow, the sound line saying what `O` will do. The keys follow the
+original's command switch (04C1:B23F): `O` switches the sound (there is no
+sound yet), `E` lists the experience needed for the next seven levels,
+Space waits like `T`, `Escape` clears the message area, `*`, `(` and `)`
+brighten the background's red, green and blue (each press adds a sixteenth,
+wrapping round), and `|` adds ten health points, past your maximum too.
+Climbing, descending, fighting with nothing in front of you, waiting and
+saving with `S` are silent, as in the original, and `K` where there is no
+trap door shows the original's words. Lines the original puts in the
+message area are drawn as it draws them (04C1:216B).
+
+Still to come from the comparison: the original's own screens for `C`, `A`,
+`W`, `L`, `P` and `M`; the help menu (`F1`/`H`); `Z`'s zoom choices; the
+original's three `B` settings; digging with `D`; the dig and ladder hints
+under the views and the front view's coloured border; the tip after your
+first move; then fights, the speaker, the mouse and the palette.
 
 Not yet: spell help pages; fast move and invisibility are recorded but have
 no effect yet.
