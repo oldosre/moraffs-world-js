@@ -309,10 +309,12 @@ export async function boot(canvas, status, filesOverride) {
     const step = screen === 'wild' ? 0 : Math.floor(performance.now() * CYCLE_HZ / 1000);
     if (step === shown) return;
     shown = step;
-    const saved = video.palette;
+    const saved = video.palette, z = mouse.x >= 0 ? zoneAt(mouseZones(), mouse.x, mouse.y) : null;
+    if (z) xorFrame(z.r);
     video.palette = cyclePalette(base, step);
     video.toRGBA(img.data);
     video.palette = saved;
+    if (z) xorFrame(z.r);
     ctx2d.putImageData(img, 0, 0);
   }
 
@@ -561,16 +563,157 @@ export async function boot(canvas, status, filesOverride) {
   // shows eight lines and waits for one of them.  A command that waits runs
   // as a flow: keys go to it until it ends.
   let flow = null, busy = false;
-  const keyWait = () => new Promise((r) => { flow = { resolve: r }; draw(); });
+  // ---- the mouse (236A:2EF7) ----
+  // Each place that waits for input offers a table of zones in design units
+  // (x1, y1, x2, y2).  The zone under the pointer is framed in cycling
+  // colours (236A:22A3, an XOR band a tenth of its size); a left click acts
+  // as the zone's key, a right click as Escape where WORLD reads the right
+  // button (2D34(1)).  WORLD's tables are copied from its data segment.
+  const LINE_ZONES = [[0, 38, 710, 82], [0, 88, 710, 132], [0, 138, 710, 182], [0, 188, 710, 232],
+    [0, 238, 710, 282], [0, 288, 710, 332], [0, 338, 710, 382], [0, 388, 710, 424]];   // DS:11A3
+  const CAST_ZONES = Array.from({ length: 30 }, (_, i) => {   // DS:808B
+    const y = [40, 79, 118, 157, 196, 234, 276, 315, 354, 392][Math.trunc(i / 3)], y2 = [73, 112, 151, 190, 228, 270, 309, 348, 386, 422][Math.trunc(i / 3)];
+    return [[0, y, 560, y2], [565, y, 1077, y2], [1083, y, 1599, y2]][i % 3];
+  });
+  const STONE_ZONES = [[[0, 238, 340, 282], 'A'], [[350, 288, 710, 332], 'L'], [[0, 338, 340, 382], 'J'],
+    [[350, 238, 710, 282], 'P'], [[0, 288, 340, 332], 'G'], [[350, 338, 710, 382], 'I']];   // DS:4595, 14A8:C784
+  const HELP_ZONES = Array.from({ length: 29 }, (_, i) => (i < 28 ? [720, 80 + 40 * i, 1599, 117 + 40 * i] : [0, 0, 715, 1199]));   // DS:130F
+  const ZOOM_ZONES = [[[725, 690, 1599, 780], 'ArrowUp'], [[725, 790, 1150, 880], 'ArrowLeft'], [[1160, 790, 1599, 880], 'ArrowRight'],
+    [[725, 890, 1599, 980], 'ArrowDown'], [[725, 1030, 1599, 1120], 'Z']];   // DS:13FB, 04C1:9B90
+  // 236A:3873: the four views of each layout (north, west, south, east); their
+  // middle quarters (3/8..5/8 each way) start a walk, the rest takes one step.
+  const VIEW_ZONES = [
+    [[0x2d3, 0, 0x484, 0x258], [0x11b, 0x1ae, 0x2cd, 0x406], [0x2d3, 0x25d, 0x484, 0x487], [0x48a, 0x1ae, 0x63e, 0x406]],
+    [[0x2d3, 0x12c, 0x484, 0x258], [0x11b, 0x1ae, 0x2cd, 0x2da], [0x2d3, 0x25d, 0x484, 0x389], [0x48a, 0x1ae, 0x63e, 0x2da]],
+    [[0x340, 0x12c, 0x417, 0x258], [0x260, 0x1ae, 0x33a, 0x2da], [0x340, 0x25d, 0x417, 0x384], [0x41d, 0x1ae, 0x4f7, 0x2da]],
+  ];
+  const middle = ([x1, y1, x2, y2]) => [x1 + Math.trunc((x2 - x1) * 3 / 8), y1 + Math.trunc((y2 - y1) * 3 / 8), x1 + Math.trunc((x2 - x1) * 5 / 8), y1 + Math.trunc((y2 - y1) * 5 / 8)];
+  // DS:7F91 entries 8..30 and the keys 04C1:B080 gives them.
+  const PANEL_ZONES = [[[0, 1035, 718, 1199], 'V'], [[1161, 1035, 1599, 1199], 'V'], [[0, 430, 283, 1030], 'X'],
+    [[1162, 0, 1350, 34], 'B'], [[1355, 0, 1599, 34], 'M'], [[1162, 40, 1350, 73], 'W'], [[1355, 40, 1599, 73], 'V'],
+    [[1162, 79, 1350, 112], 'Z'], [[1355, 79, 1599, 112], 'C'], [[1162, 118, 1350, 152], 'I'], [[1355, 118, 1599, 152], 'X'],
+    [[1162, 152, 1350, 190], 'A'], [[1355, 152, 1599, 190], 'L'], [[1162, 196, 1350, 228], 'F'], [[1355, 196, 1599, 228], 'P'],
+    [[1162, 234, 1350, 270], ' '], [[1355, 234, 1599, 270], 'E'], [[1162, 276, 1599, 309], 'O'], [[1162, 315, 1599, 348], '1'],
+    [[1162, 354, 1599, 386], '2'], [[1162, 392, 1375, 425], 'Q'], [[1380, 392, 1599, 425], 'F1']];
+  const DIR_OF_VIEW = [0, 2, 1, 3];   // the views' order (N, W, S, E) as directions
+  const ARROW = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+  const mouse = { x: -1, y: -1, zone: null, walk: -1, timer: 0 };
+  mw.mouse = mouse; mw.mouseZones = () => mouseZones();
+  const DXY = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+  /** Open that way, and the monster there if any (04C1:AE64 and its neighbours). */
+  const lookWay = (d) => {
+    const nx = game.x + DXY[d][0], ny = game.y + DXY[d][1];
+    const open = game.cheats.ghost || game.dungeon.between(game.x, game.y, nx, ny, game.floor) === 3;
+    return { open, m: open ? game.monsterAt(nx, ny) : null };
+  };
+  function stopWalk() { mouse.walk = -1; clearTimeout(mouse.timer); }
+  /** One click's step (04C1:AF66): turn that way; fight what stands there, or walk. */
+  function stepWay(d) {
+    const w = lookWay(d);
+    if (w.m) { game.facing = d; game.selectTarget(); sendKey('F'); } else sendKey(ARROW[d]);
+  }
+  /** 04C1:AF5D: a click in a view's middle walks that way until something is in the way. */
+  function walkTick() {
+    if (mouse.walk < 0) return;
+    if (screen !== 'explore' || !game || game.dead) { stopWalk(); return; }
+    if (busy || ui || flow) { mouse.timer = setTimeout(walkTick, 120); return; }
+    const d = mouse.walk, f = game.floor, nx = game.x + DXY[d][0], ny = game.y + DXY[d][1];
+    // BF35 / BFCD / B066: a wall (doors do not count) or a monster ends the walk.
+    if ((!game.cheats.ghost && game.dungeon.between(game.x, game.y, nx, ny, f) === 0) || game.monsterAt(nx, ny)) { stopWalk(); return; }
+    sendKey(ARROW[d], true);
+    if (game.floor !== f) { stopWalk(); return; }   // B18B
+    mouse.timer = setTimeout(walkTick, 150);
+  }
+  /** The zones for what is waiting now. */
+  function mouseZones() {
+    if (flow) return flow.zones ?? { any: true };
+    if (ui) {
+      if (ui.kind === 'grid') return ui.entries.map((en, i) => {
+        const x = toDX(4 + (Math.trunc(i / 10)) * Math.trunc(W / 3)), y = toDY(26 + (i % 10) * 23);
+        return { r: [x, y, x + toDX(Math.trunc(W / 3) - 12), y + toDY(21)], left: HOTKEYS[i] };
+      });
+      if (ui.kind === 'menu') {
+        const first = (ui.head?.length ?? 0) + (ui.money ? 1 : 0);
+        return (ui.items ?? []).map((it, i) => ({ r: [0, toDY(2 + (first + i) * ROW), toDX(PANE_W), toDY(2 + (first + i + 1) * ROW) - 2], left: String(i + 1) }));
+      }
+      return { any: true };
+    }
+    if (screen === 'explore' && game && !busy) {
+      const z = [];
+      const views = VIEW_ZONES[game.viewMode] ?? VIEW_ZONES[0];
+      views.forEach((r, v) => {
+        const d = DIR_OF_VIEW[v], w = lookWay(d);
+        if (w.open && !w.m) z.push({ r: middle(r), left: () => { mouse.walk = d; walkTick(); }, right: () => { game.viewMode = (game.viewMode + 1) % 3; draw(); } });
+      });
+      views.forEach((r, v) => z.push({ r, left: () => stepWay(DIR_OF_VIEW[v]), right: () => zoomInto(DIR_OF_VIEW[v]) }));
+      for (const [r, k] of PANEL_ZONES) z.push({ r, left: k });
+      // 04C1:B16C: the line under the views: trap door, up, or down and dig.
+      const pk = { 0x3264: 'K', 0x3290: 'U', 0x327d: 'D', 0x32a1: 'D' }[game.prompt()];
+      if (pk) z.push({ r: [730, 1165, 1150, 1199], left: pk });
+      return z;
+    }
+    if (['map', 'stats', 'summary', 'intro', 'dead'].includes(screen)) return { any: true };
+    if (screen === 'slots') return [...Array.from({ length: 10 }, (_, i) => ({ r: [0, 180 + 80 * i, 1599, 250 + 80 * i], left: String(i) })), { r: [0, 1000, 800, 1070], left: 'E' }];
+    if (screen === 'race') return Array.from({ length: 8 }, (_, i) => ({ r: [0, 320 + 100 * i, 1599, 410 + 100 * i], left: String(i + 1) }));
+    if (screen === 'card') return [[700, 'Y'], [770, 'N'], [840, 'D']].map(([y, k]) => ({ r: [190, y, 1300, y + 65], left: k }));
+    if (screen === 'design') return 'SIWCDL'.split('').map((k, i) => ({ r: [0, 100 + 60 * i, 700, 155 + 60 * i], left: k }));
+    if (screen === 'class') return [[550, 630], [640, 720], [730, 810], [820, 900], [910, 990], [1000, 1115], [1125, 1199]].map(([a, b], i) => ({ r: [0, a, 1599, b], left: String(i + 1) }));
+    return [];
+  }
+  const zoneAt = (zones, x, y) => (Array.isArray(zones) ? zones.find(({ r }) => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]) : null);
+  /** A key as the keyboard would give it. */
+  function sendKey(k, fromWalk = false) {
+    const code = k.length > 1 ? k : k === ' ' ? 'Space' : /[0-9]/.test(k) ? 'Digit' + k : 'Key' + k.toUpperCase();
+    onKeyDown({ key: k, code, ctrlKey: false, preventDefault() {}, fromMouse: true, fromWalk });
+  }
+  const toDesign = (ev) => {
+    const b = canvas.getBoundingClientRect();
+    return [Math.trunc((ev.clientX - b.left) * 1600 / b.width), Math.trunc((ev.clientY - b.top) * 1200 / b.height)];
+  };
+  canvas.addEventListener('mousemove', (ev) => {
+    [mouse.x, mouse.y] = toDesign(ev);
+    const z = zoneAt(mouseZones(), mouse.x, mouse.y) ?? null;
+    if (z?.r !== mouse.zone?.r) { mouse.zone = z; present(true); }
+  });
+  canvas.addEventListener('mouseleave', () => { mouse.x = -1; if (mouse.zone) { mouse.zone = null; present(true); } });
+  canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  canvas.addEventListener('mousedown', (ev) => {
+    if (ev.button !== 0 && ev.button !== 2) return;
+    ev.preventDefault();
+    if (mouse.walk >= 0) { stopWalk(); return; }   // a click ends a walk
+    const [x, y] = toDesign(ev), zones = mouseZones(), z = zoneAt(zones, x, y);
+    const left = ev.button === 0;
+    let act = null;
+    if (z) act = left ? z.left : z.right ?? (flow ? 'Escape' : null);
+    else if (zones?.any) act = left ? ' ' : 'Escape';   // any key: left is a key, right is Escape
+    else if (flow && !left) act = 'Escape';
+    if (typeof act === 'function') act();
+    else if (act) sendKey(act);
+    mouse.zone = null; draw();
+  });
+  /** 236A:22A3: the band round a zone, XORed with colours 64 up, one per row. */
+  function xorFrame([x1, y1, x2, y2]) {
+    const X1 = SX(x1), Y1 = SY(y1), X2 = Math.min(W - 1, SX(x2)), Y2 = Math.min(H - 1, SY(y2));
+    const h = Y2 - Y1, w = X2 - X1, px = video.px;
+    for (let y = Y1; y <= Y2; y++) {
+      const c = 0x40 + ((y - Y1) % 0xc0), row = y * W;
+      const band = y <= Y1 + Math.trunc(h / 10) || y >= Y1 + Math.trunc(h * 9 / 10);
+      const spans = band ? [[X1, X2]] : [[X1, X1 + Math.trunc(w / 10)], [X1 + Math.trunc(w * 9 / 10), X2]];
+      for (const [a, b] of spans) for (let x = a; x <= b; x++) px[row + x] ^= c;
+    }
+  }
+  /** Wait for a key; `zones` (mouseTable entries) are what the mouse may click meanwhile (236A:2EF7). */
+  const keyWait = (zones = null) => new Promise((r) => { flow = { resolve: r, zones }; draw(); });
   const paneShow = (lines, texts = []) => { game.messages = Object.assign([...lines], { pane: true, texts }); };
   const paneText = (x, y, str, c) => { if (!game.messages?.pane) paneShow([]); game.messages.texts.push([x, y, str, c]); };
   const cs = (o) => A.exe.cstr(o);
   /** 04C1:22FF: eight lines, a key, then the area cleared. */
   async function paneNotice(lines) { paneShow(lines); await keyWait(); paneShow([]); }
   /** 04C1:1FBD: a digit for lines lo..hi (1 up), or Escape; others are ignored.  The area is cleared after. */
-  async function digitMenu(lo, hi) {
+  async function digitMenu(lo, hi, off = []) {
+    const zones = LINE_ZONES.map((r, i) => (i >= lo && i <= hi && !off.includes(i) ? { r, left: String(i - lo + 1) } : null)).filter(Boolean);
     for (;;) {
-      const k = await keyWait();
+      const k = await keyWait(zones);
       if (k === 'Escape') { paneShow([]); return 0x1b; }
       const c = k.length === 1 ? k.charCodeAt(0) : 0;
       if (c - 0x30 >= 1 && c - 0x31 <= hi - lo) { paneShow([]); return c; }
@@ -579,8 +722,9 @@ export async function boot(canvas, status, filesOverride) {
   /** 04C1:1D0B: lines (the heading above them stays), then a digit lo..hi or Escape (-1); the area is cleared after. */
   async function pickLine(lines, lo, hi) {
     paneShow(lines, game.messages?.pane ? game.messages.texts.filter(([, y]) => y < 0x26) : []);
+    const zones = LINE_ZONES.map((r, i) => (i >= lo - 1 && i <= hi - 1 ? { r, left: String(i + 1) } : null)).filter(Boolean);
     for (;;) {
-      const k = await keyWait();
+      const k = await keyWait(zones);
       if (k === 'Escape') { paneShow([]); return -1; }
       const n = k.length === 1 ? k.charCodeAt(0) - 0x30 : -99;
       if (n >= lo && n <= hi) { paneShow([]); return n; }
@@ -634,8 +778,9 @@ export async function boot(canvas, status, filesOverride) {
     key: () => keyWait(),
     digit: (lo, hi) => digitMenu(lo, hi),
     async letter(valid) {
+      const zones = valid === 'IGPAJL' ? STONE_ZONES.map(([r, left]) => ({ r, left })) : null;
       for (;;) {
-        const k = await keyWait();
+        const k = await keyWait(zones);
         if (k === 'Escape') return k;
         const u = k.length === 1 ? k.toUpperCase() : '';
         if (u && valid.includes(u)) return u;
@@ -755,8 +900,10 @@ export async function boot(canvas, status, filesOverride) {
       rows.forEach((str, r) => sf.fit(video, 0, ROW_Y[r], 0x640, 0, str, 8));
     };
     let idx;
+    // F554: table DS:808B, the thirty names and ESCAPE.
+    const zones = [...CAST_ZONES.map((r, i) => ({ r, left: i < 26 ? String.fromCharCode(65 + i) : String(i - 25) })), { r: [1450, 0, 1599, 34], left: 'Escape' }];
     for (;;) {
-      const key = await keyWait();
+      const key = await keyWait(zones);
       if (key === 'Escape') { overlay = null; paneShow([]); return; }
       let n = key.length === 1 ? key.toUpperCase().charCodeAt(0) : -1;
       if (n >= 0x31 && n <= 0x34) n += 0x2a;
@@ -812,7 +959,9 @@ export async function boot(canvas, status, filesOverride) {
       for (;;) {
         overlay = () => { rightCleared(); HELP_MENU.forEach((o, i) => D(0x2d0, 0x28 * i, cs(o), i === 0 ? 4 : i === 1 ? 5 : 8)); };
         // 04C1:92B7: any key that names no topic leaves the help.
-        const k = await keyWait(), c = k.length === 1 ? k.toLowerCase() : '';
+        // 04C1:91F1: table DS:130F; rows 0..17 are the lettered topics, 18..27 the digits, the rest leaves.
+        const zones = HELP_ZONES.map((r, i) => ({ r, left: i < 18 ? cs(HELP_MENU[i + 2]).trim()[0] : i < 28 ? String(i - 18) : 'Escape' }));
+        const k = await keyWait(zones), c = k.length === 1 ? k.toLowerCase() : '';
         const n = c in HELP_TOPIC ? HELP_TOPIC[c] : c >= '0' && c <= '9' && c ? 20 + Number(c) : -1;
         if (n < 0) { overlay = null; return; }
         const pages = A.help[n];
@@ -835,22 +984,27 @@ export async function boot(canvas, status, filesOverride) {
         [[0x2dda, 5], [0x2def, 0x5f], [0x2e01, 0xb9], [0x2e14, 0x13b], [0x2e26, 0x195], [0x2e39, 0x1ef], [0x2e49, 0x249]].forEach(([o, y]) => D(0x2d5, y, cs(o), 7, 1));
         [[0x2e5d, 0x2bc, 2], [0x2e69, 0x320, 2], [0x2e75, 0x384, 2], [0x2e81, 0x41a, 1]].forEach(([o, y, z]) => sf.fit(video, 0x2d5, y, 0x63f, z, cs(o), 7));
       };
-      const k = await keyWait();
+      const k = await keyWait(ZOOM_ZONES.map(([r, left]) => ({ r, left })));
       overlay = null;
       const dir = { ArrowUp: 0, ArrowDown: 1, ArrowLeft: 2, ArrowRight: 3 }[k];
       if (k === 'z' || k === 'Z') { game.viewMode = (game.viewMode + 1) % 3; return; }
       if (dir === undefined) return;
-      // 04C1:97B8: that view over the whole screen, and the name of a monster in it, until a key.
-      const d = dir;   // World's views are north, south, west and east
-      overlay = () => {
-        video.fill(0, 0, W, H, 0);
-        renderer.zoomView?.(game, dir, [0, 0, 0x63f, 0x4af]);
-        const m = game.monsterAt(game.x + [0, 0, -1, 1][d], game.y + [-1, 1, 0, 0][d]);
-        if (m && game.dungeon.between(game.x, game.y, m.x, m.y, game.floor) === 3) D(0x2da, 0xa, cs(A.exe.u16(0x237 + 0x23 * m.type)), A.exe.u16(0x1303), 1);
-      };
-      await keyWait(); overlay = null;
+      await zoomView(dir);
     });
   }
+  /** 04C1:97B8: that view over the whole screen, and the name of a monster in it, until a key. */
+  async function zoomView(dir) {
+    const d = dir;   // World's views are north, south, west and east
+    overlay = () => {
+      video.fill(0, 0, W, H, 0);
+      renderer.zoomView?.(game, dir, [0, 0, 0x63f, 0x4af]);
+      const m = game.monsterAt(game.x + [0, 0, -1, 1][d], game.y + [-1, 1, 0, 0][d]);
+      if (m && game.dungeon.between(game.x, game.y, m.x, m.y, game.floor) === 3) D(0x2da, 0xa, cs(A.exe.u16(0x237 + 0x23 * m.type)), A.exe.u16(0x1303), 1);
+    };
+    await keyWait(); overlay = null;
+  }
+  /** A right click on a view (04C1:AEFA, 9C2C): straight to that view's zoom. */
+  function zoomInto(dir) { runFlow(() => zoomView(dir)); }
   // ---- D where there is no ladder down: dig (04C1:A19D) ----
   function dig() {
     runFlow(async () => {
@@ -1027,7 +1181,7 @@ export async function boot(canvas, status, filesOverride) {
     pick: (lines, lo, hi) => pickLine(lines, lo, hi),
     async raw() { const k = await keyWait(); return k === 'Escape' ? 0x1b : k.length === 1 ? k.charCodeAt(0) : 0; },
     names: () => SN(),
-    mouse: false,
+    mouse: true,
   };
   async function doCast(cat, i, source) { await game.castSpell(cat, i, source, castIo); }
 
@@ -1063,7 +1217,8 @@ export async function boot(canvas, status, filesOverride) {
   mw.reloadSlots = () => { if (screen === 'slots') draw(); };
 
   const moves = { ArrowUp: 0, Numpad8: 0, ArrowDown: 1, Numpad2: 1, ArrowLeft: 2, Numpad4: 2, ArrowRight: 3, Numpad6: 3 };
-  window.addEventListener('keydown', (e) => {
+  window.addEventListener('keydown', (e) => { if (mouse.walk >= 0) stopWalk(); onKeyDown(e); });
+  function onKeyDown(e) {
     const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
     if (e.code in moves || k === ' ') e.preventDefault();
     switch (screen) {
@@ -1175,7 +1330,7 @@ export async function boot(canvas, status, filesOverride) {
         break;
     }
     draw();
-  });
+  }
   setInterval(() => { if (screen === 'name') draw(); }, 400);
   (function tick() { if (screen === 'wild') drawWild(); present(screen === 'wild'); requestAnimationFrame(tick); })();
   draw();

@@ -36,7 +36,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v0.23 — spells as WORLD casts them)
+## Status (v0.24 — the mouse)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -382,8 +382,21 @@ any class, and pills and the other magic items (`I`, then `4` or `5`) work
 without holding one, using up only what you do hold. The slosher also obeys
 the travel cheat again.
 
-Still to come from the comparison: the mouse (its hot zones, the cycling
-frame round the zone under the pointer, and clicks).
+v0.24 adds WORLD's mouse (236A:2EF7), with its click areas copied from
+WORLD's tables. The area under the pointer is framed in a band of cycling
+colours, as in DOSBox. On the main screen, clicking a view's middle walks
+that way until a wall or a monster stops you (doors do not); clicking the
+rest of a view takes one step, or fights the monster standing there; a
+right click on a view zooms into it, and on a view's middle changes the
+view size. The command panel's words, the map, the stats corners and the
+line under the views (dig, climb, trap door) act as their keys. In menus
+of numbered lines a click picks the line; the spell list, the stone
+choices, the help menu and the zoom menu's NORTH, WEST, EAST, SOUTH and
+CHANGE VIEW SIZE buttons are clickable; wherever WORLD waits for any key a
+left click will do, and a right click is Escape. Any key or click stops a
+walk. The port's own screens (save slots, race, character card, design,
+class) and the town menus take clicks on their lines too. With a mouse,
+WORLD adds a line to the scroll and wand level menu, and so does the port.
 
 Not yet: fast move and invisibility are recorded but have
 no effect yet.
