@@ -545,16 +545,28 @@ export async function boot(canvas, status, filesOverride) {
   const LOCATIONS = [null, shop, temple, bank, inn, exitTop];
 
   // ---- cheats (` key) ----
-  const CHEATS = [['god', 'GOD MODE (MONSTERS CANNOT HURT YOU)'], ['ghost', 'WALK THROUGH WALLS AND MONSTERS'],
-    ['float', 'FLOAT OVER HIDDEN PITS'], ['freeItems', 'USE MAGIC ITEMS WITHOUT HAVING THEM'],
-    ['keys', 'USE TRAP DOORS WITHOUT KEYS'], ['oneHit', 'F ALWAYS HITS AND KILLS'],
-    ['freeSpells', 'CAST ANY SPELL WITHOUT BOOK OR SP'], ['travel', 'NO DEPTH LIMIT ON RISE, SINK, SLOSHER'],
-    ['lessMoney', 'SMALLER MONEY DROPS (A TENTH OF VANILLA)']];
-  function cheatMenu() {
-    menu([['CHEATS', 6], ['PICK ONE TO TURN IT ON OR OFF.', 7]],
-      CHEATS.map(([k, t]) => ({ text: `${game.cheats[k] ? 'ON ' : 'OFF'} ${t}`, color: game.cheats[k] ? 8 : 13 })), (n) => {
-        const k = CHEATS[n][0]; game.cheats[k] = !game.cheats[k]; saveNow(); cheatMenu();
-      });
+  // Two pages (the menu takes digits 1-9).  The last two are about the next
+  // floor you enter: a floor already in the game's memory of recent floors keeps
+  // the monsters it has.  They exclude each other.
+  const CHEAT_PAGES = [
+    [['god', 'GOD MODE (MONSTERS CANNOT HURT YOU)'], ['ghost', 'WALK THROUGH WALLS AND MONSTERS'],
+      ['float', 'FLOAT OVER HIDDEN PITS'], ['freeItems', 'USE MAGIC ITEMS WITHOUT HAVING THEM'],
+      ['keys', 'USE TRAP DOORS WITHOUT KEYS'], ['oneHit', 'F ALWAYS HITS AND KILLS'],
+      ['freeSpells', 'CAST ANY SPELL WITHOUT BOOK OR SP']],
+    [['travel', 'NO DEPTH LIMIT ON RISE, SINK, SLOSHER'], ['lessMoney', 'SMALLER MONEY DROPS (A TENTH OF VANILLA)'],
+      ['bossesOnly', 'NEW FLOORS HOLD ONLY BOSSES (DRAINERS, DRAGONS)'], ['noMonsters', 'NEW FLOORS HAVE NO MONSTERS AT ALL']],
+  ];
+  const EXCLUSIVE = { bossesOnly: 'noMonsters', noMonsters: 'bossesOnly' };
+  function cheatMenu(page = 0) {
+    const list = CHEAT_PAGES[page];
+    const items = list.map(([k, t]) => ({ text: `${game.cheats[k] ? 'ON ' : 'OFF'} ${t}`, color: game.cheats[k] ? 8 : 13 }));
+    items.push({ text: page < CHEAT_PAGES.length - 1 ? 'MORE CHEATS...' : 'BACK TO THE FIRST PAGE' });
+    menu([[`CHEATS (PAGE ${page + 1} OF ${CHEAT_PAGES.length})`, 6], ['PICK ONE TO TURN IT ON OR OFF.', 7]], items, (n) => {
+      if (n === list.length) { cheatMenu((page + 1) % CHEAT_PAGES.length); return; }
+      const k = list[n][0]; game.cheats[k] = !game.cheats[k];
+      if (game.cheats[k] && EXCLUSIVE[k]) game.cheats[EXCLUSIVE[k]] = false;
+      saveNow(); cheatMenu(page);
+    });
   }
 
   // ---- WORLD's message area, as its routines use it ----

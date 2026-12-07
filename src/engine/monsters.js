@@ -46,6 +46,8 @@ export class Bestiary {
     }
     return 0;
   }
+  /** The ordinary types that drain levels and may live on this floor. */
+  bossTypes(floor) { return this.types.filter((m) => m.drain > 0 && this.valid(m.index, floor)).map((m) => m.index); }
   hpCap(t, level) {
     let base = Math.max(1, this.types[t].hpF * level);
     let hp = base + 1;
@@ -76,9 +78,14 @@ export function placeDragon(rng, dungeon, bestiary, floor, avoid, p, type) {
   return null;
 }
 
-export function generateFloor(rng, dungeon, bestiary, floor, avoid, player = null) {
+/**
+ * A floor's monsters.  `mode` is a cheat: 'none' leaves the floor empty, 'bosses'
+ * fills it with the level drainers that may live on that floor (plus the quest
+ * dragon, if one is due there) and nothing else.
+ */
+export function generateFloor(rng, dungeon, bestiary, floor, avoid, player = null, mode = null) {
   const list = [];
-  if (floor <= 0) return list;
+  if (floor <= 0 || mode === 'none') return list;
   const taken = new Set();
   const theme = bestiary.floorTheme(rng, dungeon.number);
   const dragon = dragonFor(player, floor);
@@ -92,7 +99,12 @@ export function generateFloor(rng, dungeon, bestiary, floor, avoid, player = nul
     const k = y * MAP_W + x;
     if (taken.has(k) || (x === avoid.x && y === avoid.y)) continue;
     taken.add(k);
-    const type = bestiary.pick(rng, floor, theme);
+    let type;
+    if (mode === 'bosses') {
+      const bosses = bestiary.bossTypes(floor);
+      if (!bosses.length) break;
+      type = bosses[rng.next() % bosses.length];
+    } else type = bestiary.pick(rng, floor, theme);
     const level = Math.max(1, floor + (rng.next() % 5) - 2);
     const cap = bestiary.hpCap(type, level);
     const hp = cap > 1 ? 1 + (rng.big() % cap) : 1;

@@ -128,6 +128,19 @@ t('each floor gets 145 legal monsters off solid rock', () => {
     for (const m of list) { assert.ok(best.valid(m.type, f)); assert.ok(!D.rock(m.x, m.y, f)); assert.ok(m.hp >= 1); }
   }
 });
+t('the spawn cheats: empty floors, and floors of bosses only', () => {
+  const rng = new Rng(9), p = { quest: 0, lairs: [[0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]] };
+  for (const f of [1, 4, 8, 30, 100, 130]) assert.equal(generateFloor(rng, D, best, f, { x: 0, y: 0 }, p, 'none').length, 0);
+  assert.equal(generateFloor(rng, D, best, 5, { x: 0, y: 0 }, p, 'bosses').length, 0);   // no drainer lives there
+  assert.deepEqual(generateFloor(rng, D, best, 4, { x: 0, y: 0 }, p, 'bosses').map((m) => m.type), [104]);   // just the quest dragon
+  for (const f of [8, 30, 100, 130]) {
+    const list = generateFloor(rng, D, best, f, { x: 0, y: 0 }, p, 'bosses');
+    assert.ok(list.length >= 145);
+    for (const m of list) { if (m.type >= 104) continue; assert.ok(best.types[m.type].drain > 0, 'level drainer'); assert.ok(best.valid(m.type, f)); assert.ok(m.hp >= 1); }
+  }
+  const dragon = generateFloor(rng, D, best, 125, { x: 0, y: 0 }, p, 'bosses').filter((m) => m.type >= 104);
+  assert.deepEqual(dragon.map((m) => m.type), [108]);   // the red dragonfly, which also drains
+});
 t('character creation follows race base + 60 points', () => {
   const rng = new Rng(3), races = readRaces(exe);
   for (let r = 0; r < 8; r++) {
@@ -542,7 +555,7 @@ const autoIo = (digit = 0x31, letter = 'A') => {
     g.cheats.freeItems = true; p.items.healPotion = 0; p.hp = 1;
     assert.ok(g.useItem('healPotion')); assert.equal(p.hp, p.hpMax); assert.equal(p.items.healPotion, 0);
     const h = res(ser(g), files, { rng: new Rng(1), bestiary: best, tables });
-    assert.deepEqual(h.cheats, { god: true, ghost: true, float: false, freeItems: true, keys: false, oneHit: false, freeSpells: false, travel: false, lessMoney: false });
+    assert.deepEqual(h.cheats, { god: true, ghost: true, float: false, freeItems: true, keys: false, oneHit: false, freeSpells: false, travel: false, lessMoney: false, bossesOnly: false, noMonsters: false });
   });
   await t5('the gauntlet adds to the player\'s hit score', () => {
     const w = readWeapons(exe), p = { level: 1, str: 1, luck: 1, combatBonus: 0, weapon: 0, gauntlet: 0, eff: {} };

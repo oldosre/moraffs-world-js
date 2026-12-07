@@ -36,7 +36,7 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 MW_DIR=/path/to/your/MW npm test
 ```
 
-## Status (v1.0 — complete)
+## Status (v1.1 — complete)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -454,3 +454,14 @@ quit and reload, with and without the cheats) turned up one crash, when a
 menu that lists the experience needed per level was cleared; that is fixed.
 Saves made by earlier versions still load, and JSON export and import are
 unchanged.
+
+v1.1 adds two cheats, on a second page of the cheat menu (Ctrl+`, then the
+last item turns the page). One makes every floor you enter afresh hold only
+bosses: the level drainers that may live on that floor, plus the quest dragon
+if one is due there. Drainers start on floor 8, so shallower floors hold the
+dragon or nothing. The other leaves new floors completely empty, dragon
+included. They exclude each other, apply only to floors the game does not
+already remember among the last few visited, and are kept in the save.
+
+The Pixie needs `P1` from the 1992 version in your game folder; without that
+file it cannot be drawn and so does not appear, as in WORLD 6.1.

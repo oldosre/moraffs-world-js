@@ -22,7 +22,7 @@ export class Game {
     // monsters), float (hidden pits do not drop you), freeItems (use any
     // magic item without owning or using it up).
     this.cheats = { god: false, ghost: false, float: false, freeItems: false, keys: false,
-      oneHit: false, freeSpells: false, travel: false, lessMoney: false, ...(ctx.cheats ?? {}) };
+      oneHit: false, freeSpells: false, travel: false, lessMoney: false, bossesOnly: false, noMonsters: false, ...(ctx.cheats ?? {}) };
     this.monsterCache = new Map();
     this.combat = null; // last exchange {lines}
     this.dead = false;
@@ -49,12 +49,13 @@ export class Game {
   loadMonsters() {
     if (!this.bestiary || this.floor <= 0) { this.monsters = []; return; }
     if (!this.monsterCache.has(this.floor)) {
-      this.monsterCache.set(this.floor, generateFloor(this.rng, this.dungeon, this.bestiary, this.floor, this, this.player));
+      this.monsterCache.set(this.floor, generateFloor(this.rng, this.dungeon, this.bestiary, this.floor, this, this.player,
+        this.cheats.noMonsters ? 'none' : this.cheats.bossesOnly ? 'bosses' : null));
       while (this.monsterCache.size > 3) this.monsterCache.delete(this.monsterCache.keys().next().value);
     }
     this.monsters = this.monsterCache.get(this.floor);
     // Floors cached before their dragon existed (older saves) get it now.
-    const d = dragonFor(this.player, this.floor);
+    const d = this.cheats.noMonsters ? -1 : dragonFor(this.player, this.floor);
     if (d >= 0 && !this.monsters.some((m) => m.type === d)) {
       const m = placeDragon(this.rng, this.dungeon, this.bestiary, this.floor, this, this.player, d);
       if (m && !this.monsterAt(m.x, m.y)) this.monsters.unshift(m);
