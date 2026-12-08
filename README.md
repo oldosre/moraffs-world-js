@@ -16,9 +16,17 @@ and knowledge of the game. The collaborator asked not to be credited.
 ## Run
 
 ```sh
-node server.js /path/to/your/MW      # Node 18+, no npm install needed
+node server.js                       # Node 18+, no npm install needed
+node server.js /path/to/your/MW      # or name the folder
 # open http://localhost:8080/
 ```
+
+**Where the game files are looked for.** Put your Moraff's World files in a
+`game/` folder next to this project (`game/WORLD.EXE`, or one folder further
+down, such as `game/MW/WORLD.EXE`, any capitalisation). If there is no
+`game/` there, the same lookup is tried beside the program and in the folder
+you start it from. A folder or zip named on the command line (or in `MW_DIR`)
+always wins. `game/` is not part of the repository.
 
 The server listens on this machine only. Set `HOST=0.0.0.0` (and `PORT` if
 you like) to let other machines on your network reach it.
@@ -30,13 +38,56 @@ Files read: `WORLD.EXE` (104,316-byte PKLITE version, or unpacked), `DUNG.BIN`,
 `WORLDMAP.BIN`, `H.BIN`, `WORLD.PIC`, `WALL.PIC`, `360X480.FNT`,
 `320X200.FNT`, `ROLL.TXT`.
 
+## Native window (optional)
+
+The same engine can run in its own window instead of a browser, using SDL
+through the optional `@kmamal/sdl` package. Nothing else depends on it; the
+browser version and the tests never need it.
+
+```sh
+npm install                          # fetches @kmamal/sdl, a prebuilt native module
+npm run sdl                          # or: node src/play.js [folder|zip] [options]
+```
+
+Options: `--fullscreen` / `--windowed`, `--font bitmap|lines`,
+`--views 1992|6.1`. F2 switches the lettering, F3 the views, F11 fullscreen.
+The window is resizable and keeps the 4:3 shape. Saves, and the lettering
+and view choices, live in `~/.moraffsworldjs` (set `MW_HOME` to move it), so
+the window and the browser do not share saves; use JSON export and import to
+carry a character between them. Dropping a `.json` or DOS character file on
+the window imports it. Without opening a window:
+
+```sh
+node src/play.js --export char.json            # every save slot to JSON
+node src/play.js --import char.json            # JSON or DOS character files, repeatable
+node src/play.js --export-vanilla some/dir     # slots as DOS character files
+```
+
+If `@kmamal/sdl` is not installed, `npm run sdl` says so and exits.
+
+## Single-file executable
+
+```sh
+npm install
+npm run exe                          # this machine's platform
+npm run exe linux-x64 win-x64        # or name targets (also linux-arm64, win-arm64, mac-x64, mac-arm64)
+```
+
+This writes `dist/moraffs-world-<target>[.exe]`: one file holding Node, the
+engine and the SDL libraries. It looks for `game/` beside itself, then in the
+folder it is run from. It needs network access while building (the official
+Node binary from npm and the prebuilt SDL module from GitHub). On first run
+it unpacks the native libraries to `~/.moraffsworldjs/native`. The Windows
+build is not code-signed; the macOS builds need `codesign --sign - <file>`
+before they will run.
+
 ## Test
 
 ```sh
-MW_DIR=/path/to/your/MW npm test
+npm test                             # uses ./game, or MW_DIR=/path/to/your/MW
 ```
 
-## Status (v1.1 — complete)
+## Status (v1.2 — complete)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -408,6 +459,10 @@ which rebalances some entries (e.g. Demon damage, quest-dragon saves).
 
 ```
 server.js            static server; serves your game folder under /game/
+src/gamedir.js       finds the game files (game/, zip), reads zips
+src/sdl.js           optional native window: SDL video, input, sound, file saves
+src/play.js          launcher for src/sdl.js
+tools/build-exe.mjs  builds the single-file executables (tools/exe-main.js is their entry)
 src/data/pklite.js   PKLITE 1.x unpacker
 src/data/exe.js      DGROUP access and table readers
 src/data/pic.js      WORLD.PIC / WALL.PIC RLE decoder
@@ -465,3 +520,7 @@ already remember among the last few visited, and are kept in the save.
 
 The Pixie needs `P1` from the 1992 version in your game folder; without that
 file it cannot be drawn and so does not appear, as in WORLD 6.1.
+
+v1.2 looks for the game in `game/` on its own, can run in a native SDL window
+(optional), and can build single-file executables. The browser version is
+unchanged.

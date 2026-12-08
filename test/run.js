@@ -17,9 +17,10 @@ import { Dungeon, MAP_W, MAP_H } from '../src/engine/dungeon.js';
 import { Video } from '../src/engine/video.js';
 import { Renderer } from '../src/engine/render.js';
 import { Game } from '../src/engine/game.js';
+import { findGameDir, loadGameFiles, readZip } from '../src/gamedir.js';
 
-const dir = process.env.MW_DIR || process.argv[2];
-if (!dir) { console.error('Set MW_DIR to your Moraff\'s World folder.'); process.exit(2); }
+const dir = process.env.MW_DIR || process.argv[2] || findGameDir().dir;   // else ./game
+if (!dir) { console.error('Put your Moraff\'s World files in ./game, or set MW_DIR.'); process.exit(2); }
 const read = (n) => {
   const hit = fs.readdirSync(dir).find((f) => f.toUpperCase() === n);
   if (!hit) throw new Error(`${n} missing from ${dir}`);
@@ -809,4 +810,64 @@ const autoIo = (digit = 0x31, letter = 'A') => {
     assert.equal(f.width('AB', 0), Math.trunc(2 * 15 * 1600 / 1023));
     console.log('ok - 1992 bitmap font');
   } else console.log('skip - 1992 bitmap font (no 800X600.FNT in MW_DIR)');
+}
+
+{
+  // Finding the files: an explicit folder, a game folder one level down, a zip.
+  const os = await import('node:os'), zlib = await import('node:zlib');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mwtest-'));
+  fs.mkdirSync(path.join(tmp, 'game', 'MW'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'game', 'MW', 'world.exe'), 'x');
+  fs.writeFileSync(path.join(tmp, 'game', 'MW', 'Roll.Txt'), 'roll');
+  assert.ok(findGameDir(null, [tmp]).tried.includes(path.join(tmp, 'game')));
+  assert.equal(findGameDir(tmp).dir, tmp);                                       // what is named is taken as given
+  const got = loadGameFiles(path.join(tmp, 'game'), ['WORLD.EXE', 'ROLL.TXT', 'H.BIN']);
+  assert.deepEqual(Object.keys(got).sort(), ['ROLL.TXT', 'WORLD.EXE']);
+  // a zip with one stored and one deflated entry
+  const crc = (b) => { let c, r = ~0; for (const x of b) { c = (r ^ x) & 255; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; r = (r >>> 8) ^ c; } return ~r >>> 0; };
+  const entries = [['a/World.exe', Buffer.from('hello'), 0], ['H.BIN', Buffer.alloc(3000, 7), 8]];
+  const parts = [], central = []; let off = 0;
+  for (const [name, data, method] of entries) {
+    const body = method ? zlib.deflateRawSync(data) : data, nm = Buffer.from(name);
+    const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(method, 8);
+    lh.writeUInt32LE(crc(data), 14); lh.writeUInt32LE(body.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nm.length, 26);
+    const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(method, 10);
+    ch.writeUInt32LE(crc(data), 16); ch.writeUInt32LE(body.length, 20); ch.writeUInt32LE(data.length, 24); ch.writeUInt16LE(nm.length, 28); ch.writeUInt32LE(off, 42);
+    parts.push(lh, nm, body); central.push(ch, nm); off += 30 + nm.length + body.length;
+  }
+  const cd = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(2, 8); end.writeUInt16LE(2, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+  const zip = path.join(tmp, 'g.zip'); fs.writeFileSync(zip, Buffer.concat([...parts, cd, end]));
+  assert.equal(readZip(fs.readFileSync(zip)).length, 2);
+  const z = loadGameFiles(zip, ['WORLD.EXE', 'H.BIN']);
+  assert.equal(Buffer.from(z['WORLD.EXE']).toString(), 'hello'); assert.equal(z['H.BIN'].length, 3000);
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log('ok - game files are found in ./game (any case, one folder down) and in a zip');
+}
+
+{
+  // The native shell's pieces that need no window: key translation, the speaker's tunes, the file store.
+  let sh = null;
+  try { sh = await import('../src/sdl.js'); } catch (e) { if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e; }
+  if (sh) {
+    const os = await import('node:os');
+    const sdl = (await import('@kmamal/sdl')).default, S = sdl.keyboard.SCANCODE;
+    const k = (name, extra = {}) => sh.toDomKey({ scancode: S[name], key: name.length === 1 ? name : null, ...extra });
+    assert.deepEqual([k('UP').key, k('UP').code], ['ArrowUp', 'ArrowUp']);
+    assert.deepEqual([k('KP_8').key, k('KP_8').code], ['8', 'Numpad8']);          // the walk table reads the code, menus the digit
+    assert.deepEqual([k('RETURN').key, k('ESCAPE').key, k('SPACE').key], ['Enter', 'Escape', ' ']);
+    assert.equal(k('8', { shift: true }).key, '*'); assert.equal(k('9', { shift: true }).key, '('); assert.equal(k('0', { shift: true }).key, ')');
+    assert.equal(k('BACKSLASH', { shift: true }).key, '|'); assert.equal(k('1', { shift: true }).key, '!');
+    assert.deepEqual([k('GRAVE', { ctrl: true }).code, k('GRAVE', { ctrl: true }).ctrlKey], ['Backquote', true]);
+    assert.equal(sh.toDomKey({ scancode: S.A, key: 'Q', shift: false }).key, 'q'); assert.equal(sh.toDomKey({ scancode: S.A, key: 'Q', shift: false }).code, 'KeyA');   // AZERTY
+    assert.equal(k('LSHIFT'), null);
+    const wave = sh.squareWave([[440, 100], [0, 50]], 44100);
+    assert.equal(wave.length, (4410 + 2205) * 4);
+    assert.ok(wave.readFloatLE(0) > 0 && wave.readFloatLE(wave.length - 4) === 0);
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mwstore-')), st = sh.fileStorage(home);
+    assert.equal(st.getItem('mwjs.slot.3'), null); st.setItem('mwjs.slot.3', '{"a":1}'); assert.equal(st.getItem('mwjs.slot.3'), '{"a":1}');
+    st.removeItem('mwjs.slot.3'); assert.equal(st.getItem('mwjs.slot.3'), null);
+    fs.rmSync(home, { recursive: true, force: true });
+    console.log('ok - native shell: keys, speaker tunes, file store');
+  } else console.log('skip - native shell (npm install brings @kmamal/sdl)');
 }

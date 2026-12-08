@@ -46,3 +46,9 @@ Moraff's World, its name, graphics, text, fonts, maps, data and executables
 are the property of Steve Moraff / MoraffWare. None of it is included here
 or covered by the licences above; the engine reads it from your own copy of
 the game at run time.
+
+## Optional native window
+
+`npm install` may fetch `@kmamal/sdl` (MIT licence) and, through it, SDL2
+(zlib licence). They are optional dependencies, are not part of this
+repository, and are bundled only into executables you build yourself.

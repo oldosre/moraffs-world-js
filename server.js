@@ -5,9 +5,12 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findGameDir } from './src/gamedir.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const gameDir = path.resolve(process.argv[2] || process.env.MW_DIR || '.');
+// The game files: the folder named on the command line (or MW_DIR), else ./game, else the current folder.
+const found = findGameDir(process.argv[2] || process.env.MW_DIR);
+const gameDir = found.dir ?? path.resolve('.');
 const port = Number(process.env.PORT || 8080);
 // Local machine only unless you ask otherwise (HOST=0.0.0.0 to share on a network).
 const host = process.env.HOST || '127.0.0.1';
@@ -39,4 +42,5 @@ http.createServer((req, res) => {
 }).listen(port, host, () => {
   console.log(`Moraff's World engine: http://${host === '0.0.0.0' ? 'localhost' : host}:${port}/`);
   console.log(`Game files from: ${gameDir}`);
+  if (!found.dir) console.log(`No ${'WORLD.EXE'} found; put your Moraff's World files in ${path.join(root, 'game')} or name the folder:  node server.js /path/to/MW`);
 });

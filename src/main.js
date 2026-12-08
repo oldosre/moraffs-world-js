@@ -30,6 +30,8 @@ const REQUIRED = ['WORLD.EXE', 'DUNG.BIN', 'WORLDMAP.BIN', 'H.BIN', 'WORLD.PIC',
   '360X480.FNT', '320X200.FNT', 'ROLL.TXT'];
 const HELP_FILES = [...Array(18).keys(), ...Array.from({ length: 10 }, (_, i) => 20 + i)].map((n) => `${n}.HLP`);   // the help topics (04C1:8FD8)
 const OPTIONAL = [...new Set(['24.HLP', 'P1', '800X600.FNT', 'SPELLS.HLP', ...HELP_FILES])];   // wilderness help; the 1992 version's pictures and lettering; spell descriptions
+/** Every file the engine reads, for shells that load a folder themselves. */
+export const GAME_FILES = { required: REQUIRED, optional: OPTIONAL };
 
 async function fetchFiles() {
   const out = {};
@@ -42,6 +44,12 @@ async function fetchFiles() {
     try { const r = await fetch(`game/${name}`); if (r.ok) out[name] = new Uint8Array(await r.arrayBuffer()); } catch { /* optional */ }
   }
   return out;
+}
+
+/** Conversion between this engine's saves and the DOS character files (one per slot). */
+export function vanillaOf(A) {
+  return { RECORD_SIZE, toSave: (buf) => vanillaToSave(buf, A.tables.races),
+    fromSave: (s) => saveToVanilla(s, loadedWeight(upgradeCharacter(structuredClone(s.player)), A.tables)) };
 }
 
 export function loadAssets(f) {
@@ -87,7 +95,17 @@ const PANEL_KEYS = [0x85c8, 0x85dc, 0x85f0, 0x8604, 0x8618, 0x862c, 0x8640, 0x86
 const LEGEND_Y = [0, 0x28, 0x4f, 0x76, 0x9d, 0xc4, 0xea, 0x114, 0x13b, 0x162, 0x188];
 const STAT_LABELS = ['STRENGTH:', 'INTELLIGENCE:', 'WISDOM:', 'CONSTITUTION:', 'AGILITY:', 'LUCK:'];
 
-export async function boot(canvas, status, filesOverride) {
+/**
+ * Starts the game on `canvas`.  A browser needs nothing else.  A shell that is not a
+ * browser (src/sdl.js) passes `env` with what the page would otherwise supply:
+ *   canvas   a 2D-canvas-like object (getContext, getBoundingClientRect, addEventListener)
+ *   keys     where 'keydown' events come from (default: window)
+ *   storage  localStorage-like store for the saves and settings (default: localStorage)
+ *   speaker  { play([[hz, ms], ...]) } returning a promise that ends with the tune
+ *   frame    requestAnimationFrame stand-in
+ *   expose   object that receives `mw` (default: window)
+ */
+export async function boot(canvas, status, filesOverride, env = {}) {
   status.textContent = 'Loading original game files…';
   const A = loadAssets(filesOverride ?? await fetchFiles());
   const rng = new Rng();
@@ -96,8 +114,8 @@ export async function boot(canvas, status, filesOverride) {
   if (A.old) { A.pics.push(A.old.pixie); A.bestiary.addArt(PIXIE_SLOT, A.pics.length - 1); }
   const renderer = new Renderer(video, { pics: A.pics, door: A.walls[0], wall: A.walls[1], old: A.old });
   try {
-    renderer.style = Math.min(Number(localStorage.getItem('mw.viewStyle')) || 0, renderer.styles - 1);
-    renderer.scene.bricks = (Number(localStorage.getItem('mw.bricks')) || 0) % 3;
+    renderer.style = Math.min(Number(ls.getItem('mw.viewStyle')) || 0, renderer.styles - 1);
+    renderer.scene.bricks = (Number(ls.getItem('mw.bricks')) || 0) % 3;
   } catch { /* private mode */ }
   // The old style also had the old colours 0..15.
   // Colour 0 as ( ) * have raised it (DS:CDD7..CDD9, the DAC's low six bits).
@@ -108,6 +126,8 @@ export async function boot(canvas, status, filesOverride) {
     if (renderer.oldStyle) OLD_FIXED.forEach((c, i) => c.forEach((v, k) => { p[i * 3 + k] = ((v << 2) | (v >> 4)) & 255; }));
     return p;
   };
+  let ls = null;
+  try { ls = env.storage ?? localStorage; } catch { /* no storage here */ }
   const ctx2d = canvas.getContext('2d');
   const img = ctx2d.createImageData(W, H);
   status.textContent = '';
@@ -118,26 +138,26 @@ export async function boot(canvas, status, filesOverride) {
   let bitmap = null;
   try { if (A.fnt800) bitmap = new BitmapFont(A.fnt800); } catch { /* not that file */ }
   let useBitmap = false;
-  try { useBitmap = !!bitmap && localStorage.getItem('mw.font') === 'bitmap'; } catch { /* private mode */ }
+  try { useBitmap = !!bitmap && ls.getItem('mw.font') === 'bitmap'; } catch { /* private mode */ }
   const font = () => (useBitmap ? bitmap : stroke);
   const sf = { fit: (...a) => font().fit(...a) };
   const D = (x, y, s, c, size = 0, xmax = 1599) => font().textIn(video, x, y, size, s, c, xmax);
   const toDX = (x) => Math.round(x * 1600 / 1023), toDY = (y) => Math.round(y * 1200 / 767);
   const L = A.roll.lines;
   let screen = 'slots', game = null, cr = null, slot = -1, erasing = false, notice = '';
-  const store = new SaveStore();
+  const store = new SaveStore(ls ?? undefined);
   const ctx = () => ({ rng, bestiary: A.bestiary, tables: A.tables, cs: (o) => A.exe.cstr(o) });
   function saveNow() {
     if (!game || slot < 0) return false;
     try { store.write(slot, serialize(game)); return true; }
     catch (err) { game.say('SAVE FAILED:', String(err.message ?? err).toUpperCase().slice(0, 40)); return false; }
   }
-  const vanilla = { RECORD_SIZE, toSave: (buf) => vanillaToSave(buf, A.tables.races), fromSave: (s) => saveToVanilla(s, loadedWeight(upgradeCharacter(structuredClone(s.player)), A.tables)) };
-  const mw = (window.mw = { A, rng, store, vanilla, renderer, get game() { return game; },
+  const vanilla = vanillaOf(A);
+  const mw = ((env.expose ?? window).mw = { A, rng, store, vanilla, renderer, get game() { return game; },
     hasBitmapFont: !!bitmap, get bitmapFont() { return useBitmap; },
     hasOldViews: renderer.styles > 1, get oldViews() { return renderer.oldStyle; },
-    set oldViews(v) { renderer.style = v && renderer.styles > 1 ? 1 : 0; try { localStorage.setItem('mw.viewStyle', String(renderer.style)); } catch { /* ignore */ } draw(); },
-    set bitmapFont(v) { useBitmap = !!v && !!bitmap; try { localStorage.setItem('mw.font', useBitmap ? 'bitmap' : 'lines'); } catch { /* ignore */ } draw(); }, get wild() { return wild; }, get screen() { return screen; }, cr: () => cr,
+    set oldViews(v) { renderer.style = v && renderer.styles > 1 ? 1 : 0; try { ls.setItem('mw.viewStyle', String(renderer.style)); } catch { /* ignore */ } draw(); },
+    set bitmapFont(v) { useBitmap = !!v && !!bitmap; try { ls.setItem('mw.font', useBitmap ? 'bitmap' : 'lines'); } catch { /* ignore */ } draw(); }, get wild() { return wild; }, get screen() { return screen; }, cr: () => cr,
     get slot() { return slot; }, saveNow, refresh: () => draw(),
     uiState: () => (ui ? { kind: ui.kind, first: ui.head?.[0]?.[0] ?? '' } : null) });
 
@@ -748,7 +768,7 @@ export async function boot(canvas, status, filesOverride) {
     Promise.resolve().then(f).then(drainOps).catch((err) => console.error(err)).finally(() => { busy = false; flow = null; if (!ui) settle(); saveNow(); draw(); });
   }
   // ---- the PC speaker: sound(f) / delay(ms) / nosound(), as a square wave ----
-  const speaker = {
+  const speaker = env.speaker ?? {
     ac: null,
     async play(seq) {
       try {
@@ -1229,7 +1249,7 @@ export async function boot(canvas, status, filesOverride) {
   mw.reloadSlots = () => { if (screen === 'slots') draw(); };
 
   const moves = { ArrowUp: 0, Numpad8: 0, ArrowDown: 1, Numpad2: 1, ArrowLeft: 2, Numpad4: 2, ArrowRight: 3, Numpad6: 3 };
-  window.addEventListener('keydown', (e) => { if (mouse.walk >= 0) stopWalk(); onKeyDown(e); });
+  (env.keys ?? window).addEventListener('keydown', (e) => { if (mouse.walk >= 0) stopWalk(); onKeyDown(e); });
   function onKeyDown(e) {
     const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
     if (e.code in moves || k === ' ') e.preventDefault();
@@ -1326,7 +1346,7 @@ export async function boot(canvas, status, filesOverride) {
           // 1992 look (the toolbar's Views button) B cycles that version's states.
           if (renderer.oldStyle) renderer.style = renderer.style + 1 < renderer.styles ? renderer.style + 1 : 1;
           else renderer.scene.bricks = (renderer.scene.bricks + 1) % 3;
-          try { localStorage.setItem('mw.viewStyle', String(renderer.style)); localStorage.setItem('mw.bricks', String(renderer.scene.bricks)); } catch { /* ignore */ }
+          try { ls.setItem('mw.viewStyle', String(renderer.style)); ls.setItem('mw.bricks', String(renderer.scene.bricks)); } catch { /* ignore */ }
         }
         else if (k === 'X') screen = 'map';
         else if (k === 'V') screen = 'stats';
@@ -1344,7 +1364,7 @@ export async function boot(canvas, status, filesOverride) {
     draw();
   }
   setInterval(() => { if (screen === 'name') draw(); }, 400);
-  (function tick() { if (screen === 'wild') drawWild(); present(screen === 'wild'); requestAnimationFrame(tick); })();
+  (function tick() { if (screen === 'wild') drawWild(); present(screen === 'wild'); (env.frame ?? requestAnimationFrame)(tick); })();
   draw();
   return mw;
 }
