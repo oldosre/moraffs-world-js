@@ -87,7 +87,7 @@ before they will run.
 npm test                             # uses ./game, or MW_DIR=/path/to/your/MW
 ```
 
-## Status (v1.2 — complete)
+## Status (v1.3 — complete)
 
 Working: PKLITE unpacking of WORLD.EXE and DGROUP table access; PIC, wall,
 font and per-floor palette decoding; DUNG.BIN dungeon generation (template
@@ -520,6 +520,14 @@ already remember among the last few visited, and are kept in the save.
 
 The Pixie needs `P1` from the 1992 version in your game folder; without that
 file it cannot be drawn and so does not appear, as in WORLD 6.1.
+
+v1.3 opens with the original's introduction: the title over a landscape that
+fills with monsters, each larger and nearer than the last, then a credits box,
+repeating until Escape or a mouse button. Its placement, sizes, timing and
+colours follow the original's routine, and every word on it is read from your
+`WORLD.EXE`. The one change is the version line, which says this is a JS
+remake and which version it is, so it does not pass for the original 6.1; the
+copyright wording is untouched. The save-slot screen follows it.
 
 v1.2 looks for the game in `game/` on its own, can run in a native SDL window
 (optional), and can build single-file executables. The browser version is

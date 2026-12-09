@@ -1,4 +1,5 @@
 // Browser bootstrap: load the player's original files, then run the screens.
+import { VERSION } from './version.js';
 import { ExeImage, readWeapons, readArmor, readRaces, readMonsters, readPicSlotFlags, readTownLists, readSpellNames, readStatsText, readHints, readHelp } from './data/exe.js';
 import { splitPicFile, picRuns, picRunsOld, decodePic, P1_SLOTS } from './data/pic.js';
 import { OLD_FIXED } from './engine/scene4.js';
@@ -144,7 +145,7 @@ export async function boot(canvas, status, filesOverride, env = {}) {
   const D = (x, y, s, c, size = 0, xmax = 1599) => font().textIn(video, x, y, size, s, c, xmax);
   const toDX = (x) => Math.round(x * 1600 / 1023), toDY = (y) => Math.round(y * 1200 / 767);
   const L = A.roll.lines;
-  let screen = 'slots', game = null, cr = null, slot = -1, erasing = false, notice = '';
+  let screen = 'title', game = null, cr = null, slot = -1, erasing = false, notice = '';
   const store = new SaveStore(ls ?? undefined);
   const ctx = () => ({ rng, bestiary: A.bestiary, tables: A.tables, cs: (o) => A.exe.cstr(o) });
   function saveNow() {
@@ -249,7 +250,65 @@ export async function boot(canvas, status, filesOverride, env = {}) {
     overlay?.();
   }
 
+  // ---- the introduction (04C1 intro routine, DS:56FD..5808) ------------------------------------
+  // Title and copyright over a landscape that fills with monsters, each larger and nearer than
+  // the last, then a credits box; it repeats until Escape or a mouse button.  The words are read
+  // from your WORLD.EXE; only the version line is this program's own, so that it does not claim
+  // to be the original 6.1.
+  const cstr = (o) => A.exe.cstr(o);
+  const rect = (x1, y1, x2, y2, c) => video.fill(SX(x1), SY(y1), SX(x2) - SX(x1), SY(y2) - SY(y1), c);
+  const centred = (y, str, c, size) => D(Math.max(0, (1600 - font().width(str, size)) >> 1), y, str, c, size);
+  // 4C1:3FCF: the last credits line is kept scrambled in the executable (three pieces, each letter two up, ` for a space).
+  const unscramble = () => [0x2586, 0x2591, 0x259d].map(cstr).join('').replace(/./g, (ch) => (ch === '`' ? ' ' : String.fromCharCode(ch.charCodeAt(0) + 2)));
+  let tit = null;
+  function titleStart() { tit = { shown: [], size: 15, phase: 'grow', due: 0, box: false }; }
+  function titleDraw() {
+    video.palette = buildPalette(0);
+    video.clear(0);
+    const ver = cstr(0x570c).replace('VERSION 6.1,', `JS REMAKE ${VERSION} OF 6.1,`);
+    D(331, 0, cstr(0x56fd), 5, 2);
+    centred(110, ver, 3, 1);
+    D(398, 175, cstr(0x5729), 3, 1);
+    rect(0, 230, 1600, 450, 1); rect(0, 450, 1600, 1200, 13);
+    D(200, 1160, cstr(0x573d), 5, 0, 1400);
+    renderer.scene.s ??= {};
+    for (const m of tit.shown) { renderer.scene.s.c17 = m.c17; renderer.scene.sprite(m.x1, m.y1, m.x2, m.y2, m.img, 0, 255); }
+    if (tit.box) {
+      rect(300, 776, 1300, 1095, 1); rect(310, 786, 1290, 1080, 2); rect(320, 806, 1280, 1065, 0);
+      [[0x5790, 6], [0x57b5, 3], [0x57cc, 8], [0x57ee, 8], [0x5808, 5]].forEach(([o, c], i) => D(355, 820 + i * 40, cstr(o), c));
+      D(355, 1020, unscramble(), 15);
+    }
+  }
+  function titleStep() {
+    if (screen !== 'title' || !tit || performance.now() < tit.due) return;
+    const now = performance.now();
+    if (tit.phase === 'grow') {
+      tit.size += tit.size < 70 ? 3 : 8;
+      tit.due = now + (0x1a4 - tit.size);   // the original waits this many milliseconds, then draws
+      tit.phase = 'place';
+      return;
+    }
+    if (tit.phase === 'place') {
+      const sz = tit.size;
+      let t, img;
+      do {
+        t = rng.scaled(2) ? rng.scaled(9) : rng.scaled(3) ? rng.scaled(0x39) : rng.scaled(100);
+        img = A.pics[A.bestiary.picIndex(t)];
+      } while (A.bestiary.picIndex(t) < 2 || !img);
+      const x1 = rng.scaled(0x62c - 2 * sz) + 10;
+      tit.shown.push({ img, c17: A.bestiary.types[t].color, x1, x2: x1 + 2 * sz, y1: 0x230 - sz - (0x96 - (sz >> 1)), y2: 0x230 + 2 * sz - (0x96 - (sz >> 1)) });
+      titleDraw();
+      if (sz >= 0x127) { tit.phase = 'credits'; tit.due = now + 12 * 250; } else { tit.phase = 'grow'; tit.due = now; }
+      return;
+    }
+    if (tit.phase === 'credits') { tit.box = true; titleDraw(); tit.phase = 'again'; tit.due = now + 32 * 250; return; }
+    titleStart(); titleDraw();   // and round again
+  }
+  titleStart();
+  setInterval(titleStep, 20);
+
   function draw() {
+    if (screen === 'title') { titleDraw(); return; }
     if (screen === 'wild') { drawWild(); present(); return; }
     if (screen === 'map') {
       video.palette = buildPalette(game.floor);
@@ -684,7 +743,7 @@ export async function boot(canvas, status, filesOverride, env = {}) {
       if (pk) z.push({ r: [730, 1165, 1150, 1199], left: pk });
       return z;
     }
-    if (['map', 'stats', 'summary', 'intro', 'dead'].includes(screen)) return { any: true };
+    if (['map', 'stats', 'summary', 'intro', 'dead', 'title'].includes(screen)) return { any: true };
     if (screen === 'slots') return [...Array.from({ length: 10 }, (_, i) => ({ r: [0, 180 + 80 * i, 1599, 250 + 80 * i], left: String(i) })), { r: [0, 1000, 800, 1070], left: 'E' }];
     if (screen === 'race') return Array.from({ length: 8 }, (_, i) => ({ r: [0, 320 + 100 * i, 1599, 410 + 100 * i], left: String(i + 1) }));
     if (screen === 'card') return [[700, 'Y'], [770, 'N'], [840, 'D']].map(([y, k]) => ({ r: [190, y, 1300, y + 65], left: k }));
@@ -1265,6 +1324,7 @@ export async function boot(canvas, status, filesOverride, env = {}) {
         }
         else if (k === 'E') erasing = true;
         break;
+      case 'title': if (k === 'Escape' || k === ' ') screen = 'slots'; break;
       case 'intro': if (k === 'Escape') screen = 'slots'; else screen = 'race'; break;
       case 'race':
         if (k >= '1' && k <= '8') {
